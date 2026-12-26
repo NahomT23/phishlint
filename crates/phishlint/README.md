@@ -92,7 +92,3 @@ Run `cargo bench` to measure it on your machine.
 - `serde`: adds `Serialize` to the result types.
 
 Needs Rust 1.88 or newer. Contains no unsafe code.
-
-## Licence
-
-MIT or Apache-2.0, at your option.
