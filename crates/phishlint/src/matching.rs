@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use crate::{
     brands::{BRANDS, Brand},
-    lists::{self, LURE_WORDS, ORDINARY},
+    lists::{self, LURE_WORDS, ORDINARY, WORDS_WITH_BRANDS},
 };
 
 /// Shorter names are one typo away from too many ordinary words.
@@ -26,7 +26,7 @@ static OFFICIAL: LazyLock<HashMap<&str, &Brand>> = LazyLock::new(|| {
 pub(crate) enum Kind {
     /// `paypal`
     Exact,
-    /// `paypal-login` or `paypallogin`
+    /// `paypal-login`, `paypallogin` or `paypal24`
     WithLure,
     /// `paypal-anything`
     Word,
@@ -65,8 +65,21 @@ fn find_inside(label: &str) -> Option<(&'static Brand, Kind)> {
             && b.keyword.len() >= MIN_INSIDE_LEN
             && b.keyword.len() < label.len()
             && label.contains(b.keyword)
+            && !only_in_ordinary_words(label, b.keyword)
     })?;
     Some((brand, Kind::Inside))
+}
+
+/// Whether every mention of the brand is part of a word such as `revolution`.
+fn only_in_ordinary_words(label: &str, keyword: &str) -> bool {
+    let mut words = WORDS_WITH_BRANDS
+        .iter()
+        .filter(|w| w.contains(keyword) && label.contains(**w))
+        .peekable();
+    words.peek().is_some()
+        && !words
+            .fold(Cow::Borrowed(label), |rest, w| rest.replace(w, "-").into())
+            .contains(keyword)
 }
 
 /// Looks for a correctly spelled brand.
@@ -83,7 +96,13 @@ pub(crate) fn find_spelled(label: &str) -> Option<(&'static Brand, Kind)> {
         return Some((brand, Kind::Hyphenated));
     }
     let with_lure = BRANDS.iter().find(|b| {
-        let around = [joined.strip_prefix(b.keyword), joined.strip_suffix(b.keyword)];
+        // Words such as "trackwise" end in "wise" without meaning the company.
+        let suffix = if b.keyword == "wise" && !label.ends_with("-wise") {
+            None
+        } else {
+            joined.strip_suffix(b.keyword)
+        };
+        let around = [joined.strip_prefix(b.keyword), suffix];
         around.into_iter().flatten().any(only_lures)
     });
     if let Some(brand) = with_lure {
@@ -222,6 +241,10 @@ mod tests {
             ("k1arna", "Klarna", Kind::Swapped),
             ("paypall", "PayPal", Kind::Typo),
             ("gogole", "Google", Kind::Typo),
+            ("wise-login", "Wise", Kind::WithLure),
+            ("login-wise", "Wise", Kind::WithLure),
+            ("revolut-revolution", "Revolut", Kind::Word),
+            ("getrevolutrevolution", "Revolut", Kind::Inside),
         ] {
             let (b, k) = find(label).unwrap_or_else(|| panic!("{label}: no match"));
             assert_eq!((b.name, k), (brand, kind), "{label}");
@@ -242,6 +265,17 @@ mod tests {
             "qcloud",
             "connectwise",
             "finance",
+            "trust",
+            "skill",
+            "the-shoppe",
+            "interest",
+            "revolution",
+            "revolutionary-ideas",
+            "philanthropic",
+            "altruistic",
+            "trackwise",
+            "helpwise",
+            "zoominfo",
             "",
         ] {
             assert!(find(label).is_none(), "{label}");

@@ -6,6 +6,8 @@ fn report(link: &str) -> Report {
     analyze(link).unwrap_or_else(|e| panic!("{link}: {e}"))
 }
 
+// One table of examples is easier to read than several short tests.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn flags_phishing_links_for_the_right_reason() {
     use Check::*;
@@ -60,6 +62,42 @@ fn flags_phishing_links_for_the_right_reason() {
         ),
         ("https://paypal.com@evil.example", UserInfo, Verdict::HighRisk),
         ("https://user@example.com", UserInfo, Verdict::Suspicious),
+        ("https://mybank%2ecom@evil.example", UserInfo, Verdict::HighRisk),
+        ("http:3405803785/", ObfuscatedIp, Verdict::HighRisk),
+        ("javascript:1/alert(1)", DangerousScheme, Verdict::HighRisk),
+        ("\u{feff}https://paypa1.com", BrandLookalike, Verdict::HighRisk),
+        ("hxxps[://]paypa1[.]com", BrandLookalike, Verdict::HighRisk),
+        (
+            "https://\u{43c}y\u{448}\u{43e}\u{43f}.p\u{430}ypal.evil.net",
+            Homoglyph,
+            Verdict::HighRisk,
+        ),
+        (
+            "https://paypal.com\u{30ce}login.evil.net",
+            MixedScripts,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://pay\u{ad}pal.b\u{fc}cher.com",
+            Encoding,
+            Verdict::HighRisk,
+        ),
+        ("https://okta.acme-login.com", BrandMisplaced, Verdict::Suspicious),
+        (
+            "https://gitlab.something.pages.dev",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://example.com/?a=https://example.com&u=https://evil.net",
+            EmbeddedUrl,
+            Verdict::NoSignals,
+        ),
+        (
+            "https://example.com/?u=//evil.net",
+            EmbeddedUrl,
+            Verdict::NoSignals,
+        ),
         ("http://203.0.113.9/login", IpHost, Verdict::Suspicious),
         ("http://[2001:db8::1]/", IpHost, Verdict::Suspicious),
         ("http://3405803785/", ObfuscatedIp, Verdict::HighRisk),
@@ -125,6 +163,19 @@ fn leaves_ordinary_links_alone() {
         "https://example.com/search?q=100%25+cotton",
         "http://localhost:3000",
         "http://192.168.1.1",
+        "http://169.254.1.1/",
+        "http://[fd00::1]/",
+        "http://[fe80::1]/",
+        "http://[::ffff:127.0.0.1]/",
+        "https://tokyo\u{6771}\u{4eac}.jp",
+        "https://qq\u{97f3}\u{4e50}.com",
+        "https://kbs\u{bc29}\u{c1a1}.kr",
+        "https://trust.com",
+        "https://www.revolution.com",
+        "https://helpwise.io",
+        "https://zoominfo.com",
+        "https://gitlab.gnome.org",
+        "https://pagseguro.uol.com.br",
         "https://docs.rs/url/latest/url/",
         "https://example.com/login?next=https%3A%2F%2Fwww.example.com%2Fhome",
     ] {
@@ -140,6 +191,14 @@ fn shared_hosting_is_never_treated_as_the_brand() {
         Verdict::HighRisk
     );
     assert!(report("https://anything.github.io").has(Check::SharedHosting));
+}
+
+#[test]
+fn reasons_only_say_what_is_true() {
+    let r = report("http://203.0.113.9/login?next=http://203.0.113.9/home");
+    assert!(!r.has(Check::EmbeddedUrl), "{r:?}");
+    let r = report("https://paypal24.com");
+    assert!(r.reasons[0].message.contains("a number"), "{r:?}");
 }
 
 #[test]

@@ -8,6 +8,8 @@ use crate::AnalyzeError;
 
 /// Longest accepted input, in bytes.
 pub const MAX_LINK_LEN: usize = 8192;
+/// Schemes that browsers open or run even when only digits follow the colon.
+const DANGEROUS_SCHEMES: [&str; 3] = ["javascript", "data", "vbscript"];
 /// DNS cannot resolve longer names, so no real page has one.
 const MAX_HOST_LEN: usize = 253;
 
@@ -96,7 +98,7 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
     if input.len() > MAX_LINK_LEN {
         return Err(AnalyzeError::TooLong);
     }
-    let input = input.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    let input = input.trim_matches(is_invisible);
     if input.is_empty() {
         return Err(AnalyzeError::Empty);
     }
@@ -110,7 +112,7 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
     let text = match scheme(&text) {
         Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => text,
         Some(s) => {
-            return ["javascript", "data", "vbscript"]
+            return DANGEROUS_SCHEMES
                 .into_iter()
                 .find(|d| s.eq_ignore_ascii_case(d))
                 .map(Link::Dangerous)
@@ -135,6 +137,13 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
     Ok(Link::Web(Box::new(WebLink { url, raw_host, host })))
 }
 
+/// Characters that chat apps and documents add around a link without showing them.
+fn is_invisible(c: char) -> bool {
+    c.is_whitespace()
+        || c.is_control()
+        || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
 /// Undoes "defanging", which security teams use to make links unclickable.
 fn refang(text: &str) -> Cow<'_, str> {
     let hxxp = text.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("hxxp"));
@@ -143,10 +152,15 @@ fn refang(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     };
+    if let Some((scheme, rest)) = out.split_once("[://]")
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        out = Cow::Owned(format!("{scheme}://{rest}"));
+    }
     if out.contains("[:]") {
         out = Cow::Owned(out.replacen("[:]", ":", 1));
     }
-    for dot in ["[.]", "(.)", "[dot]", "(dot)"] {
+    for dot in ["[.]", "(.)", "[dot]", "(dot)", "[DOT]", "(DOT)"] {
         // Each replacement shortens the text, so find the end again every time.
         let (head, tail) = out.split_at(authority(&out).end);
         if head.contains(dot) {
@@ -162,8 +176,12 @@ fn scheme(text: &str) -> Option<&str> {
     let valid = s.starts_with(|c: char| c.is_ascii_alphabetic())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
+    let known = ["http", "https"]
+        .iter()
+        .chain(&DANGEROUS_SCHEMES)
+        .any(|k| s.eq_ignore_ascii_case(k));
     let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let is_port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+    let is_port = !known && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
     (valid && !s.contains('.') && !is_port).then_some(s)
 }
 
@@ -237,6 +255,9 @@ mod tests {
             "hxxps://example[.]com/a",
             "hxxp[:]//example(.)com",
             "example[dot]com",
+            "example[DOT]com",
+            "hxxps[://]example[.]com",
+            "\u{feff}https://example.com\u{200b}",
             "ht\ntps://example.com",
             "https://example.com.",
             "https://ex%61mple.com",
@@ -256,6 +277,11 @@ mod tests {
         assert_eq!(err(&"a".repeat(MAX_LINK_LEN + 1)), Some(AnalyzeError::TooLong));
         assert!(matches!(
             parse("java\nscript:alert(1)"),
+            Ok(Link::Dangerous("javascript"))
+        ));
+        // Digits after the colon are not a port here; browsers run this.
+        assert!(matches!(
+            parse("javascript:1/alert(1)"),
             Ok(Link::Dangerous("javascript"))
         ));
     }

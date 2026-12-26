@@ -1,13 +1,13 @@
 //! The checks. Each looks at one parsed link and adds any reasons it finds.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use percent::looks_over_encoded;
 use unicode_security::MixedScript;
 
 use crate::{
     Check, Reason,
-    lists::{self, RISKY_TLDS, SHORTENERS, STRONG_LURES},
+    lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::{self, Kind},
     parse::{HostInfo, Name, WebLink},
 };
@@ -71,13 +71,15 @@ fn is_official(name: &Name) -> bool {
     if matching::official(name.domain()).is_some() {
         return true;
     }
-    // Suffixes such as `gov.uk` are listed whole. This must not apply to
+    // Suffixes such as `gov.uk`, and names below another company's domain such as
+    // `pagseguro.uol.com.br`, are listed whole. This must not apply to
     // `github.io`, where anyone can have a subdomain.
     !name.shared_hosting
-        && name
-            .ascii
-            .match_indices('.')
-            .any(|(i, _)| matching::official(&name.ascii[i + 1..]).is_some())
+        && (matching::official(&name.ascii).is_some()
+            || name
+                .ascii
+                .match_indices('.')
+                .any(|(i, _)| matching::official(&name.ascii[i + 1..]).is_some()))
 }
 
 fn brands(name: &Name, out: &mut Findings) {
@@ -99,7 +101,7 @@ fn brands(name: &Name, out: &mut Findings) {
             Kind::WithLure => out.add(
                 Check::BrandMisplaced,
                 60,
-                format!("Combines {brand_name} with words like \"login\" or \"support\", but {domain} is not a known {brand_name} domain"),
+                format!("Adds a number or words like \"login\" to the name {brand_name}, but {domain} is not a known {brand_name} domain"),
             ),
             Kind::Word | Kind::Inside => out.add(Check::BrandMisplaced, 40, format!("Contains the name {brand_name}, but {domain} is not a known {brand_name} domain")),
             Kind::Hyphenated => out.add(Check::BrandLookalike, 45, format!("{domain} is {brand_name} with hyphens added")),
@@ -116,7 +118,7 @@ fn brands(name: &Name, out: &mut Findings) {
         foreign_letters(name, out);
     }
 
-    if out.0.len() == before && name.label().split('-').any(|w| lists::contains(STRONG_LURES, w)) {
+    if out.0.len() == before && has_strong_lure(name.label()) {
         let weight = if name.shared_hosting { 20 } else { 15 };
         out.add(
             Check::LureWords,
@@ -124,6 +126,10 @@ fn brands(name: &Name, out: &mut Findings) {
             format!("{domain} uses words like \"login\" or \"verify\" that phishing sites rely on"),
         );
     }
+}
+
+fn has_strong_lure(label: &str) -> bool {
+    label.split('-').any(|w| lists::contains(STRONG_LURES, w))
 }
 
 fn subdomain_brand(name: &Name, out: &mut Findings) {
@@ -166,8 +172,15 @@ fn subdomain_brand(name: &Name, out: &mut Findings) {
             return;
         }
     }
+    // `gitlab.gnome.org` is normal; `okta.acme-login.com` is not.
+    let ordinary_site = !name.shared_hosting
+        && !lists::contains(RISKY_TLDS, last_label(name.suffix()))
+        && !has_strong_lure(name.label());
     let found = labels.iter().find_map(|l| {
-        matching::find(l).filter(|(b, k)| *k != Kind::Typo && !(b.everyday && *k == Kind::Exact))
+        matching::find(l).filter(|(b, k)| {
+            let expected = b.everyday || (ordinary_site && lists::contains(SELF_HOSTED, b.keyword));
+            *k != Kind::Typo && !(expected && *k == Kind::Exact)
+        })
     });
     if let Some((brand, kind)) = found {
         let brand = brand.name;
@@ -194,35 +207,56 @@ fn is_accent(c: char) -> bool {
 }
 
 fn foreign_letters(name: &Name, out: &mut Findings) {
-    for label in name.unicode.split('.').filter(|l| !l.is_ascii()) {
+    let labels = || name.unicode.split('.').filter(|l| !l.is_ascii());
+    let brand = labels().find_map(|label| {
         // Replaces each letter with the plain one it looks like (UTS #39). That
         // standard also turns `m` into `rn`, so try the name both ways.
         let plain: String = unicode_security::skeleton(label)
             .filter(|c| !is_accent(*c))
             .collect();
         let plain = plain.to_lowercase();
-        let brand =
-            matching::find_spelled(&plain.replace("rn", "m")).or_else(|| matching::find_spelled(&plain));
-        if let Some((brand, _)) = brand {
-            out.add(
-                Check::Homoglyph,
-                75,
-                format!(
-                    "Uses look-alike letters from another alphabet to imitate {}",
-                    brand.name
-                ),
-            );
-            return;
-        }
-        if !label.is_single_script() {
-            out.add(
-                Check::MixedScripts,
-                45,
-                format!("\"{label}\" mixes letters from different alphabets, a common way to fake a name"),
-            );
-            return;
-        }
+        matching::find_spelled(&plain.replace("rn", "m")).or_else(|| matching::find_spelled(&plain))
+    });
+    // Look at every label for a brand first: an odd label in front must not hide it.
+    if let Some((brand, _)) = brand {
+        out.add(
+            Check::Homoglyph,
+            75,
+            format!(
+                "Uses look-alike letters from another alphabet to imitate {}",
+                brand.name
+            ),
+        );
+    } else if let Some(label) = labels().find(|l| mixes_scripts(l)) {
+        out.add(
+            Check::MixedScripts,
+            45,
+            format!("\"{label}\" mixes letters from different alphabets, a common way to fake a name"),
+        );
     }
+}
+
+/// Whether a label combines alphabets that are not normally used together.
+///
+/// Plain Latin letters next to Chinese, Japanese or Korean are normal, as in
+/// `tokyo東京`, and browsers show such names as written.
+fn mixes_scripts(label: &str) -> bool {
+    if label.is_single_script() {
+        return false;
+    }
+    let foreign: String = label.chars().filter(|c| !c.is_ascii()).collect();
+    let scripts = foreign.resolve_script_set();
+    let east_asian = scripts.hanb || scripts.jpan || scripts.kore;
+    !east_asian || has_fake_punctuation(label)
+}
+
+/// East Asian characters that pass for a slash or dash between Latin letters, as
+/// in `comノlogin`. Browsers refuse to show these names too.
+fn has_fake_punctuation(label: &str) -> bool {
+    let chars: Vec<char> = label.chars().collect();
+    chars
+        .windows(3)
+        .any(|w| w[0].is_ascii() && w[2].is_ascii() && "ノンソゾー一丶丿〳".contains(w[1]))
 }
 
 fn domain_shape(name: &Name, out: &mut Findings) {
@@ -286,9 +320,17 @@ fn last_label(suffix: &str) -> &str {
 
 fn ip_host(ip: IpAddr, raw: &str, out: &mut Findings) {
     let disguised = ip.is_ipv4() && raw.trim_end_matches('.') != ip.to_string();
+    let local_v4 =
+        |ip: Ipv4Addr| ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified();
     let local = match ip {
-        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback(),
-        IpAddr::V6(ip) => ip.is_loopback(),
+        IpAddr::V4(ip) => local_v4(ip),
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.to_ipv4_mapped().is_some_and(local_v4)
+        }
     };
     if disguised {
         out.add(
@@ -312,7 +354,13 @@ fn ip_host(ip: IpAddr, raw: &str, out: &mut Findings) {
 }
 
 fn host_encoding(raw: &str, name: &Name, out: &mut Findings) {
-    let swapped_for_ascii = !raw.is_ascii() && !name.ascii.contains("xn--");
+    // Compare part by part, so a real foreign name cannot hide a disguised one.
+    let raw_labels = raw.split(['.', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
+    let swapped_for_ascii = !raw.is_ascii()
+        && (!name.ascii.contains("xn--")
+            || raw_labels
+                .zip(name.ascii.split('.'))
+                .any(|(raw, ascii)| !raw.is_ascii() && !ascii.starts_with("xn--")));
     if raw.contains('%') || swapped_for_ascii {
         out.add(
             Check::Encoding,
@@ -331,7 +379,8 @@ fn user_info(link: &WebLink, out: &mut Findings) {
         return;
     }
     let host = link.url.host_str().unwrap_or_default();
-    if user.contains('.') || user.contains("%2E") || matching::find(&user.to_ascii_lowercase()).is_some() {
+    let user = user.to_ascii_lowercase();
+    if user.contains('.') || user.contains("%2e") || matching::find(&user).is_some() {
         out.add(
             Check::UserInfo,
             60,
@@ -349,6 +398,16 @@ fn user_info(link: &WebLink, out: &mut Findings) {
 fn port(link: &WebLink, out: &mut Findings) {
     if let Some(port) = link.url.port().filter(|p| !matches!(p, 80 | 443 | 8080 | 8443)) {
         out.add(Check::UnusualPort, 10, format!("Uses the unusual port {port}"));
+    }
+}
+
+/// Whether a host belongs to the same site as the link.
+fn is_own(link: &WebLink, host: &str) -> bool {
+    match &link.host {
+        HostInfo::Name(n) => host
+            .strip_suffix(n.domain())
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.')),
+        HostInfo::Ip(_) => link.url.host_str() == Some(host),
     }
 }
 
@@ -375,19 +434,19 @@ fn path_and_query(link: &WebLink, out: &mut Findings) {
     // Decoding costs time, so only do it when a link could be inside.
     let query = link.url.query().unwrap_or_default();
     if query.contains("//") || query.contains("%2F") || query.contains("%2f") {
-        let target = link.url.query_pairs().find_map(|(_, v)| {
+        let foreign = link.url.query_pairs().find_map(|(_, v)| {
+            // `//evil.example` keeps the scheme of the page it is on.
+            let v = if v.starts_with("//") {
+                format!("https:{v}").into()
+            } else {
+                v
+            };
             let url = url::Url::parse(&v)
                 .ok()
                 .filter(|u| matches!(u.scheme(), "http" | "https"))?;
-            url.host_str().map(str::to_owned)
+            url.host_str().filter(|t| !is_own(link, t)).map(str::to_owned)
         });
-        let own = match &link.host {
-            HostInfo::Name(n) => n.domain(),
-            HostInfo::Ip(_) => "",
-        };
-        if let Some(target) =
-            target.filter(|t| own.is_empty() || !(t == own || t.ends_with(&format!(".{own}"))))
-        {
+        if let Some(target) = foreign {
             out.add(
                 Check::EmbeddedUrl,
                 10,
