@@ -82,6 +82,17 @@ fn flags_phishing_links_for_the_right_reason() {
             Encoding,
             Verdict::HighRisk,
         ),
+        // "PayPal official" and "Amazon Japan login"
+        (
+            "https://paypal\u{516c}\u{5f0f}.com",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://amazon\u{65e5}\u{672c}-login.net",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
         ("https://okta.acme-login.com", BrandMisplaced, Verdict::Suspicious),
         (
             "https://gitlab.something.pages.dev",

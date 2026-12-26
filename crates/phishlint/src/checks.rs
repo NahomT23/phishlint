@@ -260,7 +260,25 @@ fn foreign_letters(name: &Name, out: &mut Findings) {
             45,
             format!("\"{label}\" mixes letters from different alphabets, a common way to fake a name"),
         );
+    } else if let Some(brand) = labels().find_map(brand_beside_other_script) {
+        out.add(
+            Check::BrandMisplaced,
+            40,
+            format!(
+                "Contains the name {brand}, but {} is not a known {brand} domain",
+                name.domain()
+            ),
+        );
     }
+}
+
+/// A plainly written brand next to another script, as in `paypal公式`.
+fn brand_beside_other_script(label: &str) -> Option<&'static str> {
+    if label.is_single_script() {
+        return None;
+    }
+    let latin = label.replace(|c: char| !c.is_ascii(), "-");
+    matching::find_spelled(latin.trim_matches('-')).map(|(brand, _)| brand.name)
 }
 
 /// Whether a label combines alphabets that are not normally used together.
