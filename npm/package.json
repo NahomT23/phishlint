@@ -1,0 +1,49 @@
+{
+  "name": "phishlint",
+  "version": "0.1.0",
+  "description": "Fast, offline phishing link analysis: a risk score with plain-language reasons",
+  "keywords": [
+    "phishing",
+    "url",
+    "security",
+    "homoglyph",
+    "typosquatting",
+    "wasm"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NahomT23/phishlint.git",
+    "directory": "npm"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "node": "./node.js",
+      "default": "./browser.js"
+    }
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "browser.js",
+    "node.js",
+    "index.d.ts",
+    "wasm",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test test/node.test.js",
+    "test:browser": "node --test test/browser.test.js",
+    "prepack": "node build.js"
+  },
+  "devDependencies": {
+    "binaryen": "134.0.0"
+  }
+}
