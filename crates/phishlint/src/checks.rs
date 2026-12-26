@@ -6,14 +6,17 @@ use percent::looks_over_encoded;
 use unicode_security::MixedScript;
 
 use crate::{
-    Check, Reason,
+    Check, Reason, Verdict,
     lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::{self, Kind},
-    parse::{HostInfo, Name, WebLink},
+    parse::{self, HostInfo, Link, Name, WebLink},
+    report, services,
 };
 
 const MANY_SUBDOMAINS: usize = 4;
 const MANY_HYPHENS: usize = 3;
+/// How many redirect links inside each other are followed.
+const MAX_REDIRECTS: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct Findings(pub Vec<Reason>);
@@ -38,11 +41,15 @@ pub(crate) fn dangerous_scheme(scheme: &str) -> Findings {
     out
 }
 
-pub(crate) fn run(link: &WebLink) -> Findings {
+/// `depth` counts the redirect links this one was found inside.
+pub(crate) fn run(link: &WebLink, depth: usize) -> Findings {
     let mut out = Findings::default();
     user_info(link, &mut out);
     port(link, &mut out);
     path_and_query(link, &mut out);
+    if !redirect(link, depth, &mut out) {
+        second_address(link, &mut out);
+    }
     match &link.host {
         HostInfo::Ip(ip) => ip_host(*ip, &link.raw_host, &mut out),
         HostInfo::Name(name) => {
@@ -50,6 +57,16 @@ pub(crate) fn run(link: &WebLink) -> Findings {
             if !is_official(name) {
                 brands(name, &mut out);
                 domain_shape(name, &mut out);
+            }
+            if let Some(brand) = services::imitated_brand(name, &link.url) {
+                out.add(
+                    Check::BrandMisplaced,
+                    45,
+                    format!(
+                        "Uses the name {brand} on {}, where anyone can publish a page",
+                        name.ascii
+                    ),
+                );
             }
             if lists::contains(SHORTENERS, name.domain()) || lists::contains(SHORTENERS, &name.ascii) {
                 out.add(
@@ -431,6 +448,36 @@ fn path_and_query(link: &WebLink, out: &mut Findings) {
             );
         }
     }
+}
+
+/// Handles links such as `google.com/url?q=...`, whose real destination is a
+/// known part of the link. Returns whether this is one.
+fn redirect(link: &WebLink, depth: usize, out: &mut Findings) -> bool {
+    let HostInfo::Name(name) = &link.host else {
+        return false;
+    };
+    let Some(target) = services::redirect_target(name, &link.url) else {
+        return false;
+    };
+    let Ok(Link::Web(target)) = parse::parse(&target) else {
+        return false;
+    };
+    let host = target.url.host_str().unwrap_or_default();
+    if !is_own(link, host) {
+        out.add(Check::EmbeddedUrl, 10, format!("Sends you on to {host}"));
+    }
+    if depth < MAX_REDIRECTS {
+        let found = run(&target, depth + 1).0;
+        // Ordinary destinations add nothing, so ordinary redirects stay unflagged.
+        if report::verdict(&found) != Verdict::NoSignals {
+            let found = found.into_iter().filter(|r| r.check != Check::EmbeddedUrl);
+            out.0.extend(found);
+        }
+    }
+    true
+}
+
+fn second_address(link: &WebLink, out: &mut Findings) {
     // Decoding costs time, so only do it when a link could be inside.
     let query = link.url.query().unwrap_or_default();
     if query.contains("//") || query.contains("%2F") || query.contains("%2f") {

@@ -194,6 +194,73 @@ fn shared_hosting_is_never_treated_as_the_brand() {
 }
 
 #[test]
+fn looks_inside_known_redirects() {
+    let nested = |link: &str| {
+        let link: String = url::form_urlencoded::byte_serialize(link.as_bytes()).collect();
+        format!("https://www.google.com/url?q={link}")
+    };
+    for link in [
+        "https://google.com/url?q=https://paypa1.com",
+        "https://www.google.co.uk/url?sa=t&url=https%3A%2F%2Fpaypa1.com%2F",
+        "https://www.google.com/url?q=paypa1.com",
+        "https://www.google.com/amp/s/paypa1.com/login",
+        "https://www.youtube.com/redirect?q=https%3A%2F%2Fpaypa1.com",
+        "https://l.facebook.com/l.php?u=https%3A%2F%2Fpaypa1.com",
+        "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fpaypa1.com",
+        &nested("https://google.com/url?q=https://paypa1.com"),
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::BrandLookalike), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::HighRisk, "{link}: {r:?}");
+    }
+    for link in [
+        "https://www.google.com/url?q=https://www.nytimes.com/section/world&sa=D",
+        "https://www.google.com/url?q=https://accounts.google.com/",
+        "https://www.google.de/url?q=https://something.pages.dev",
+        "https://www.google.com/search?q=paypa1.com",
+        "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.paypal.com%2Fsignin",
+        "https://www.google.com/url?q=",
+        "https://www.google.com/url?q=not+a+link.",
+    ] {
+        let r = report(link);
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+    // Deep nesting stops instead of looping.
+    let deep = (0..6).fold("https://paypa1.com".to_owned(), |link, _| nested(&link));
+    assert!(!report(&deep).has(Check::BrandLookalike));
+}
+
+#[test]
+fn spots_brands_on_trusted_hosts_where_anyone_can_publish() {
+    for link in [
+        "https://sites.google.com/view/paypal-login",
+        "https://sites.google.com/view/PayPal_Login/home",
+        "https://sites.google.com/view/my-page/paypa1",
+        "https://storage.googleapis.com/paypal-login/index.html",
+        "https://s3.us-east-1.amazonaws.com/netflix-billing/a.html",
+        "https://telegra.ph/PayPal-login-12-01",
+        "https://paypal-login.sharepoint.com",
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::BrandMisplaced), "{link}: {r:?}");
+        assert!(r.verdict >= Verdict::Suspicious, "{link}: {r:?}");
+    }
+    for link in [
+        "https://sites.google.com/view/our-school-garden/home",
+        "https://sites.google.com/view/google-classroom-login",
+        "https://sites.google.com/view/why-paypal-grew",
+        "https://sites.google.com/view/amazon-river-study",
+        "https://docs.google.com/document/d/1a2b3c/edit",
+        "https://telegra.ph/How-Netflix-started-05-12",
+        "https://contoso.sharepoint.com/sites/paypal",
+        "https://contoso.atlassian.net/wiki/spaces/paypal-login",
+    ] {
+        let r = report(link);
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+}
+
+#[test]
 fn reasons_only_say_what_is_true() {
     let r = report("http://203.0.113.9/login?next=http://203.0.113.9/home");
     assert!(!r.has(Check::EmbeddedUrl), "{r:?}");

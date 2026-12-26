@@ -6,6 +6,7 @@ mod lists;
 mod matching;
 mod parse;
 mod report;
+mod services;
 
 pub use parse::MAX_LINK_LEN;
 pub use report::{AnalyzeError, Check, Reason, Report, Verdict};
@@ -41,7 +42,7 @@ pub fn analyze(link: &str) -> Result<Report, AnalyzeError> {
         }
         Link::Web(link) => link,
     };
-    let findings = checks::run(&link).0;
+    let findings = checks::run(&link, 0).0;
     let (host, domain) = match link.host {
         HostInfo::Ip(ip) => (ip.to_string(), None),
         HostInfo::Name(name) => {
