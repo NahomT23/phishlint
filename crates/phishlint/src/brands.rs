@@ -2,7 +2,8 @@
 //!
 //! To add one: `(keyword, display name, official domains)`. The keyword is the
 //! name as it appears in domains: lowercase ASCII letters and digits only.
-//! Country sites such as `google.de` do not need listing.
+//! Country sites such as `google.de` do not need listing: without it they get a
+//! small note that never changes the verdict.
 
 pub(crate) struct Brand {
     pub keyword: &'static str,
@@ -81,7 +82,7 @@ brands! {
     unique "vkontakte" "VK" ["vk.com"]
     unique "roblox" "Roblox" ["roblox.com" "rbxcdn.com"]
     // Payments
-    unique "paypal" "PayPal" ["paypal.com" "paypal.me" "paypalobjects.com" "paypal-community.com" "paypal-corp.com"]
+    unique "paypal" "PayPal" ["paypal.com" "paypal.co" "paypal.me" "paypalobjects.com" "paypal-community.com" "paypal-corp.com"]
     unique "venmo" "Venmo" ["venmo.com"]
     unique "cashapp" "Cash App" ["cash.app"]
     unique "zelle" "Zelle" ["zellepay.com"]

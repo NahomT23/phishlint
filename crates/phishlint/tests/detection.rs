@@ -261,6 +261,29 @@ fn spots_brands_on_trusted_hosts_where_anyone_can_publish() {
 }
 
 #[test]
+fn notes_a_brand_on_a_country_ending_without_changing_the_verdict() {
+    for link in [
+        "https://paypal.io",
+        "https://netflix.co",
+        "https://google.de",
+        "https://www.amazon.co.uk",
+        // 25 points from other checks: one more real point would be Suspicious.
+        "https://www.google.de/search?u=//example.net&q=%6c%6f%67",
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::UnconfirmedBrand), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+    for link in [
+        "https://paypal.co",
+        "https://www.paypal.co/signin",
+        "https://wise.io",
+    ] {
+        assert_eq!(report(link).score, 0, "{link}");
+    }
+}
+
+#[test]
 fn reasons_only_say_what_is_true() {
     let r = report("http://203.0.113.9/login?next=http://203.0.113.9/home");
     assert!(!r.has(Check::EmbeddedUrl), "{r:?}");

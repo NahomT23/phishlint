@@ -63,6 +63,9 @@ macro_rules! checks {
 checks! {
     /// A brand name appears on a domain the brand does not own.
     BrandMisplaced => "brand_misplaced",
+    /// A brand name is on a country ending, such as `paypal.io`. It may be the
+    /// brand's own country site, so this alone never changes the verdict.
+    UnconfirmedBrand => "unconfirmed_brand",
     /// The domain is a misspelling of a brand, such as `paypa1.com`.
     BrandLookalike => "brand_lookalike",
     /// Letters from other alphabets imitate a brand.

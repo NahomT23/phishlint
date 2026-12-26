@@ -15,6 +15,9 @@ use crate::{
 
 const MANY_SUBDOMAINS: usize = 4;
 const MANY_HYPHENS: usize = 3;
+/// Every other weight is a multiple of 5, and so are the verdict limits. Adding
+/// 4 can therefore never move a link into a higher verdict.
+const NOTE_ONLY: u8 = 4;
 /// How many redirect links inside each other are followed.
 const MAX_REDIRECTS: usize = 3;
 
@@ -109,9 +112,16 @@ fn brands(name: &Name, out: &mut Findings) {
             Kind::Exact => {
                 let tld = last_label(name.suffix());
                 let risky = lists::contains(RISKY_TLDS, tld);
-                // Brands run many country sites, such as `google.de`.
+                // Brands run many country sites, such as `google.de`, so a
+                // two-letter ending is only worth a note.
                 let country_site = tld.len() == 2 && !risky && !name.shared_hosting;
-                if (risky || !brand.everyday) && !country_site {
+                if country_site && !brand.everyday {
+                    out.add(
+                        Check::UnconfirmedBrand,
+                        NOTE_ONLY,
+                        format!("Uses the name {brand_name} on an ending we don't recognise, .{}", name.suffix()),
+                    );
+                } else if (risky || !brand.everyday) && !country_site {
                     out.add(Check::BrandMisplaced, 35, format!("Uses the name {brand_name}, but {domain} is not a known {brand_name} domain"));
                 }
             }
