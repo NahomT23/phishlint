@@ -1,0 +1,272 @@
+//! Finds brand names inside one part of a host, including misspelled ones.
+
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+
+use crate::{
+    brands::{BRANDS, Brand},
+    lists::{self, LURE_WORDS, ORDINARY},
+};
+
+/// Shorter names are one typo away from too many ordinary words.
+const MIN_TYPO_LEN: usize = 6;
+/// Shorter names turn up by chance inside longer words.
+const MIN_INSIDE_LEN: usize = 6;
+
+static KEYWORDS: LazyLock<HashMap<&str, &Brand>> =
+    LazyLock::new(|| BRANDS.iter().map(|b| (b.keyword, b)).collect());
+
+static OFFICIAL: LazyLock<HashMap<&str, &Brand>> = LazyLock::new(|| {
+    BRANDS
+        .iter()
+        .flat_map(|b| b.domains.iter().map(move |d| (*d, b)))
+        .collect()
+});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `paypal`
+    Exact,
+    /// `paypal-login` or `paypallogin`
+    WithLure,
+    /// `paypal-anything`
+    Word,
+    /// `getpaypalnow`
+    Inside,
+    /// `pay-pal`
+    Hyphenated,
+    /// `paypa1`
+    Swapped,
+    /// `paypall`
+    Typo,
+}
+
+pub(crate) fn official(domain: &str) -> Option<&'static Brand> {
+    OFFICIAL.get(domain).copied()
+}
+
+/// Looks for a brand in one lowercase ASCII label.
+pub(crate) fn find(label: &str) -> Option<(&'static Brand, Kind)> {
+    // Encoded labels are compared by how they look, in `checks::foreign_letters`.
+    if lists::contains(ORDINARY, label) || label.starts_with("xn--") {
+        return None;
+    }
+    find_spelled(label)
+        .or_else(|| {
+            let (brand, _) = swapped_back(label).find_map(|l| find_spelled(&l))?;
+            Some((brand, Kind::Swapped))
+        })
+        .or_else(|| find_typo(label))
+        .or_else(|| find_inside(label))
+}
+
+fn find_inside(label: &str) -> Option<(&'static Brand, Kind)> {
+    let brand = BRANDS.iter().find(|b| {
+        !b.everyday
+            && b.keyword.len() >= MIN_INSIDE_LEN
+            && b.keyword.len() < label.len()
+            && label.contains(b.keyword)
+    })?;
+    Some((brand, Kind::Inside))
+}
+
+/// Looks for a correctly spelled brand.
+pub(crate) fn find_spelled(label: &str) -> Option<(&'static Brand, Kind)> {
+    if let Some(brand) = KEYWORDS.get(label) {
+        return Some((brand, Kind::Exact));
+    }
+    let joined = if label.contains('-') {
+        Cow::Owned(label.replace('-', ""))
+    } else {
+        Cow::Borrowed(label)
+    };
+    if let Some(brand) = KEYWORDS.get(&*joined).filter(|b| !b.everyday) {
+        return Some((brand, Kind::Hyphenated));
+    }
+    let with_lure = BRANDS.iter().find(|b| {
+        let around = [joined.strip_prefix(b.keyword), joined.strip_suffix(b.keyword)];
+        around.into_iter().flatten().any(only_lures)
+    });
+    if let Some(brand) = with_lure {
+        return Some((brand, Kind::WithLure));
+    }
+    if !label.contains('-') {
+        return None;
+    }
+    let brand = label
+        .split('-')
+        .find_map(|word| KEYWORDS.get(word).filter(|b| !b.everyday))?;
+    let lure = label.split('-').any(|word| lists::contains(LURE_WORDS, word));
+    Some((brand, if lure { Kind::WithLure } else { Kind::Word }))
+}
+
+/// Whether text is one or two lure words, optionally with digits around them, as
+/// in `secureverify24`.
+fn only_lures(text: &str) -> bool {
+    let text = text.trim_matches(|c: char| c.is_ascii_digit());
+    text.is_empty()
+        || LURE_WORDS.iter().any(|w| {
+            text.strip_prefix(w)
+                .is_some_and(|rest| rest.is_empty() || lists::contains(LURE_WORDS, rest))
+        })
+}
+
+/// Undoes common character swaps and returns each possible original.
+fn swapped_back(label: &str) -> impl Iterator<Item = String> {
+    let digits = label.bytes().any(|b| b"0134578".contains(&b));
+    let pairs = label.contains("rn") || label.contains("vv");
+    // `1` can stand for `l` or `i`.
+    let ones: &[char] = match (digits, label.contains('1')) {
+        (_, true) => &['l', 'i'],
+        (true, false) => &['l'],
+        (false, false) if pairs => &['l'],
+        _ => &[],
+    };
+    ones.iter().flat_map(move |one| {
+        let text: String = label
+            .chars()
+            .map(|c| match c {
+                '0' => 'o',
+                '1' => *one,
+                '3' => 'e',
+                '4' => 'a',
+                '5' => 's',
+                '7' => 't',
+                '8' => 'b',
+                c => c,
+            })
+            .collect();
+        // Try both, because names such as Klarna really contain `rn`.
+        let joined = pairs.then(|| text.replace("rn", "m").replace("vv", "w"));
+        joined.into_iter().chain(digits.then_some(text))
+    })
+}
+
+fn find_typo(label: &str) -> Option<(&'static Brand, Kind)> {
+    label
+        .split('-')
+        .filter(|w| is_typo_candidate(w))
+        .find_map(|word| {
+            BRANDS
+                .iter()
+                .find(|b| !b.everyday && b.keyword.len() >= MIN_TYPO_LEN && one_edit_apart(word, b.keyword))
+        })
+        .map(|brand| (brand, Kind::Typo))
+}
+
+fn is_typo_candidate(word: &str) -> bool {
+    word.len() + 1 >= MIN_TYPO_LEN
+        && !lists::contains(LURE_WORDS, word)
+        && !lists::contains(ORDINARY, word)
+        // Many hosting companies are called something-cloud.
+        && !word.ends_with("cloud")
+}
+
+/// Whether one insertion, deletion, substitution or swap of neighbours turns
+/// `a` into `b`. Runs in linear time without allocating.
+fn one_edit_apart(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let same = short.iter().zip(long).take_while(|(x, y)| x == y).count();
+    let (s, l) = (&short[same..], &long[same..]);
+    if short.len() < long.len() {
+        return *s == l[1..];
+    }
+    match (s, l) {
+        ([], []) => false,
+        ([s0, s1, s_rest @ ..], [l0, l1, l_rest @ ..]) if s0 == l1 && s1 == l0 && s_rest == l_rest => true,
+        _ => s[1..] == l[1..],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brand_list_is_well_formed() {
+        assert_eq!(KEYWORDS.len(), BRANDS.len(), "duplicate keyword");
+        for b in BRANDS {
+            assert!(b.keyword.len() >= 3, "{}", b.keyword);
+            assert!(
+                b.keyword
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
+                "{}",
+                b.keyword
+            );
+            assert!(!b.domains.is_empty(), "{}", b.keyword);
+            for d in b.domains {
+                assert_eq!(*d, d.to_ascii_lowercase());
+            }
+        }
+    }
+
+    #[test]
+    fn matches_each_kind() {
+        for (label, brand, kind) in [
+            ("paypal", "PayPal", Kind::Exact),
+            ("paypal-login", "PayPal", Kind::WithLure),
+            ("securepaypal", "PayPal", Kind::WithLure),
+            ("bank-of-america-verify", "Bank of America", Kind::WithLure),
+            ("appleidverify", "Apple", Kind::WithLure),
+            ("paypal-something", "PayPal", Kind::Word),
+            ("getpaypalnow", "PayPal", Kind::Inside),
+            ("pay-pal", "PayPal", Kind::Hyphenated),
+            ("paypa1", "PayPal", Kind::Swapped),
+            ("rnicrosoft", "Microsoft", Kind::Swapped),
+            ("app1e-id", "Apple", Kind::Swapped),
+            ("1nstagram", "Instagram", Kind::Swapped),
+            ("k1arna", "Klarna", Kind::Swapped),
+            ("paypall", "PayPal", Kind::Typo),
+            ("gogole", "Google", Kind::Typo),
+        ] {
+            let (b, k) = find(label).unwrap_or_else(|| panic!("{label}: no match"));
+            assert_eq!((b.name, k), (brand, kind), "{label}");
+        }
+    }
+
+    #[test]
+    fn leaves_ordinary_words_alone() {
+        for label in [
+            "example",
+            "pineapple",
+            "purchase",
+            "steamship",
+            "likewise",
+            "apple-pie",
+            "my-bank",
+            "goose",
+            "qcloud",
+            "connectwise",
+            "finance",
+            "",
+        ] {
+            assert!(find(label).is_none(), "{label}");
+        }
+    }
+
+    #[test]
+    fn one_edit() {
+        for (a, b) in [
+            ("abc", "abd"),
+            ("abc", "ab"),
+            ("abc", "xabc"),
+            ("abc", "acb"),
+            ("a", ""),
+        ] {
+            assert!(one_edit_apart(a, b) && one_edit_apart(b, a), "{a} {b}");
+        }
+        for (a, b) in [
+            ("abc", "abc"),
+            ("abc", "cba"),
+            ("abc", "a"),
+            ("", ""),
+            ("abcd", "badc"),
+        ] {
+            assert!(!one_edit_apart(a, b), "{a} {b}");
+        }
+    }
+}

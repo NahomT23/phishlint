@@ -1,0 +1,6 @@
+target/
+/fuzz/corpus
+/fuzz/artifacts
+/eval-data
+/crates/phishlint-wasm/pkg
+.DS_Store

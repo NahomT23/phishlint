@@ -1,0 +1,24 @@
+[package]
+name = "phishlint-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WebAssembly build of phishlint: fast, offline phishing link analysis"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+phishlint = { path = "../phishlint", features = ["serde"] }
+
+serde-wasm-bindgen = "0.6.5"
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+[lints.rust]
+missing_docs = "warn"

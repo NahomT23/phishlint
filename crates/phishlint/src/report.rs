@@ -1,0 +1,189 @@
+use std::{error::Error, fmt};
+
+/// Overall result for a link.
+///
+/// There is deliberately no "safe" verdict: an offline check can find warning
+/// signs, but it cannot prove that a link is harmless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize), serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum Verdict {
+    /// Score below 30: nothing notable was found.
+    NoSignals,
+    /// Score 30 to 59: treat with care.
+    Suspicious,
+    /// Score 60 or more: strong signs of phishing.
+    HighRisk,
+}
+
+impl Verdict {
+    pub(crate) const fn from_score(score: u8) -> Self {
+        match score {
+            0..=29 => Self::NoSignals,
+            30..=59 => Self::Suspicious,
+            _ => Self::HighRisk,
+        }
+    }
+
+    /// Stable machine-readable name, such as `high_risk`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoSignals => "no_signals",
+            Self::Suspicious => "suspicious",
+            Self::HighRisk => "high_risk",
+        }
+    }
+}
+
+impl fmt::Display for Verdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+macro_rules! checks {
+    ($($(#[$doc:meta])* $name:ident => $id:literal,)*) => {
+        /// The check that produced a [`Reason`].
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize), serde(rename_all = "snake_case"))]
+        #[non_exhaustive]
+        pub enum Check { $($(#[$doc])* $name,)* }
+
+        impl Check {
+            /// Stable machine-readable name, such as `brand_misplaced`.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self { $(Self::$name => $id,)* }
+            }
+        }
+    };
+}
+
+checks! {
+    /// A brand name appears on a domain the brand does not own.
+    BrandMisplaced => "brand_misplaced",
+    /// The domain is a misspelling of a brand, such as `paypa1.com`.
+    BrandLookalike => "brand_lookalike",
+    /// Letters from other alphabets imitate a brand.
+    Homoglyph => "homoglyph",
+    /// One name mixes alphabets that are not normally combined.
+    MixedScripts => "mixed_scripts",
+    /// Text before an `@` hides the real host.
+    UserInfo => "user_info",
+    /// The host is an IP address rather than a name.
+    IpHost => "ip_host",
+    /// The host is an IP address written in a disguised form.
+    ObfuscatedIp => "obfuscated_ip",
+    /// The host, or ordinary letters in the path, are percent-encoded.
+    Encoding => "encoding",
+    /// The link runs code or carries its own content, such as `javascript:`.
+    DangerousScheme => "dangerous_scheme",
+    /// The domain ending is often abused.
+    RiskyTld => "risky_tld",
+    /// A shortener hides the destination.
+    Shortener => "shortener",
+    /// The host has unusually many subdomains.
+    ManySubdomains => "many_subdomains",
+    /// The domain contains words used to rush or reassure victims.
+    LureWords => "lure_words",
+    /// The domain contains many hyphens.
+    ManyHyphens => "many_hyphens",
+    /// The name looks machine-generated and is on a shared service.
+    RandomName => "random_name",
+    /// The page is on a service where anyone can publish.
+    SharedHosting => "shared_hosting",
+    /// The link carries another site's address, so it may redirect.
+    EmbeddedUrl => "embedded_url",
+    /// The link uses an unusual port.
+    UnusualPort => "unusual_port",
+}
+
+impl fmt::Display for Check {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One warning sign found in a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Reason {
+    /// The check that found it.
+    pub check: Check,
+    /// Points this added to the score.
+    pub weight: u8,
+    /// Plain-language explanation. The wording may change between versions;
+    /// match on [`Reason::check`] instead.
+    pub message: String,
+}
+
+/// The analysis of one link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Report {
+    /// Risk from 0 to 100. This is a rule-based score, not a probability.
+    pub score: u8,
+    /// Overall result, derived from the score.
+    pub verdict: Verdict,
+    /// Warning signs, strongest first.
+    pub reasons: Vec<Reason>,
+    /// The host a browser would really connect to, in ASCII form.
+    pub host: Option<String>,
+    /// The part of the host somebody registered, such as `secure-login.xyz`.
+    pub domain: Option<String>,
+}
+
+impl Report {
+    pub(crate) fn new(mut reasons: Vec<Reason>, host: Option<String>, domain: Option<String>) -> Self {
+        reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
+        let score = reasons
+            .iter()
+            .fold(0u8, |sum, r| sum.saturating_add(r.weight))
+            .min(100);
+        Self {
+            score,
+            verdict: Verdict::from_score(score),
+            reasons,
+            host,
+            domain,
+        }
+    }
+
+    /// Whether a given check found something.
+    #[must_use]
+    pub fn has(&self, check: Check) -> bool {
+        self.reasons.iter().any(|r| r.check == check)
+    }
+}
+
+/// Why a piece of text could not be analyzed.
+///
+/// An error does not mean a link is harmless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AnalyzeError {
+    /// The input was empty.
+    Empty,
+    /// The input was longer than [`MAX_LINK_LEN`](crate::MAX_LINK_LEN) bytes.
+    TooLong,
+    /// A browser could not open this as a link.
+    InvalidUrl,
+    /// The link is not for a web page, such as `mailto:`.
+    UnsupportedScheme,
+}
+
+impl fmt::Display for AnalyzeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "the link is empty",
+            Self::TooLong => "the link is too long",
+            Self::InvalidUrl => "this is not a valid link",
+            Self::UnsupportedScheme => "this type of link is not supported",
+        })
+    }
+}
+
+impl Error for AnalyzeError {}
