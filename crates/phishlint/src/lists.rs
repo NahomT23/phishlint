@@ -232,6 +232,23 @@ pub(crate) static WORDS_WITH_BRANDS: &[&str] = &[
     "twitchy",
 ];
 
+/// Endings for private networks, documentation and Tor. No public website has them.
+pub(crate) static PRIVATE_ENDINGS: &[&str] = &[
+    "corp",
+    "example",
+    "home",
+    "internal",
+    "intranet",
+    "invalid",
+    "lan",
+    "local",
+    "localdomain",
+    "localhost",
+    "onion",
+    "private",
+    "test",
+];
+
 /// Tools that organisations run under their own domain, as in `gitlab.gnome.org`.
 pub(crate) static SELF_HOSTED: &[&str] = &["bitbucket", "github", "gitlab", "okta", "sharepoint"];
 
@@ -252,6 +269,7 @@ mod tests {
             STRONG_LURES,
             ORDINARY,
             WORDS_WITH_BRANDS,
+            PRIVATE_ENDINGS,
             SELF_HOSTED,
         ] {
             for pair in list.windows(2) {

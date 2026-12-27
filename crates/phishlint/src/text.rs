@@ -1,6 +1,8 @@
 //! Finds links in ordinary text, the way chat apps turn them into something to
 //! tap. Works in one pass, so long messages stay fast.
 
+mod split;
+
 use std::ops::Range;
 
 use crate::parse::{self, HostInfo, Link, WebLink};
@@ -20,6 +22,8 @@ pub(crate) struct Candidate {
     pub loose: bool,
     /// The visible text of a Markdown link.
     pub label: Option<Range<usize>>,
+    /// The link without its gaps, if it is split up, as in `example .com`.
+    pub joined: Option<String>,
 }
 
 pub(crate) fn find_links(text: &str) -> Vec<Candidate> {
@@ -33,7 +37,23 @@ pub(crate) fn find_links(text: &str) -> Vec<Candidate> {
         }
     }
     scan_token(text, start..text.len(), &mut out);
+    for split in split::find(text) {
+        let at = out.partition_point(|c| c.range.end <= split.range.start);
+        match out.get(at) {
+            Some(c) if c.range.start < split.range.end => {
+                // `https://example .com`, where only the first part was found.
+                if c.range.start == split.range.start && !is_real_link(&text[c.range.clone()]) {
+                    out[at] = split;
+                }
+            }
+            _ => out.insert(at, split),
+        }
+    }
     out
+}
+
+fn is_real_link(text: &str) -> bool {
+    is_real_host(text.split_once("://").map_or(text, |(_, rest)| rest))
 }
 
 /// Characters that never continue a link, including sentence marks from other
@@ -106,7 +126,12 @@ fn scan_token(text: &str, token: Range<usize>, out: &mut Vec<Candidate>) {
         }
         if !range.is_empty() {
             let label = markdown_label(text, range.start);
-            out.push(Candidate { range, loose, label });
+            out.push(Candidate {
+                range,
+                loose,
+                label,
+                joined: None,
+            });
         }
     }
 }
@@ -231,6 +256,22 @@ fn is_attached_script(c: char) -> bool {
 fn cut_glued_words(text: &str, start: usize, body: usize, end: usize) -> usize {
     let host_len = text[body..end].find(['/', '\\', '?', '#']).unwrap_or(end - body);
     let host = &text[body..body + host_len];
+    // `https://a.com,then` and `https://a.com...` continue the sentence.
+    let glued = host
+        .find([',', ';', '!', '\'', '(', ')', '*'])
+        .or_else(|| host.find(".."));
+    if let Some(cut) = glued.filter(|cut| is_real_host(&host[..*cut])) {
+        return body + cut;
+    }
+    // So does `https://a.com.Then`.
+    if let Some((name, word)) = host.rsplit_once('.')
+        && word.starts_with(|c: char| c.is_ascii_uppercase())
+        && word.contains(|c: char| c.is_ascii_lowercase())
+        && !is_real_host(host)
+        && is_real_host(name)
+    {
+        return body + name.len();
+    }
     if !host.contains(is_attached_script) || is_real_host(&text[start..body + host_len]) {
         return end;
     }
@@ -273,7 +314,7 @@ fn find_bare(text: &str, start: usize, limit: usize, end: usize) -> Option<(Rang
             }
             continue;
         }
-        if let Some(found) = bare_host(text, run, before, end) {
+        if let Some(found) = bare_host(text, run, before, start, end) {
             return Some(found);
         }
     }
@@ -314,6 +355,7 @@ fn bare_host(
     text: &str,
     run: Range<usize>,
     before: Option<char>,
+    token_start: usize,
     end: usize,
 ) -> Option<(Range<usize>, bool)> {
     let whole = &text[run.clone()];
@@ -347,6 +389,12 @@ fn bare_host(
             stop += 1 + digits;
         }
     }
+    // `https//example.com` is a badly written link, not a path.
+    if start == run.start
+        && let Some(from) = wrong_start_before(text, token_start, start)
+    {
+        return Some((from..stop, false));
+    }
     let has_path = text[stop..end].starts_with(['/', '?', '#']);
     if ip && !has_path && stop == start + host.len() {
         return None;
@@ -357,6 +405,24 @@ fn bare_host(
     let file = FILE_ENDINGS.contains(&&*ending.to_ascii_lowercase()) && host.matches('.').count() == 1;
     let loose = matches!(before, Some('/' | '\\')) || (!has_path && (new_sentence || file));
     Some((start..stop, loose))
+}
+
+/// Where a badly written `https://` in front of a host starts.
+fn wrong_start_before(text: &str, token_start: usize, host: usize) -> Option<usize> {
+    let before = &text[token_start..host];
+    let word = before.trim_end_matches([':', ';', '/', '\\']);
+    if word.len() == before.len() || before.len() - word.len() > 5 {
+        return None;
+    }
+    let letters = word
+        .bytes()
+        .rev()
+        .take(8)
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    let start = token_start + word.len() - letters;
+    let (len, _) = parse::wrong_start(&text[start..])?;
+    (start + len == host).then_some(start)
 }
 
 /// Whether this is a name under a real ending such as `.com` or `.et`.

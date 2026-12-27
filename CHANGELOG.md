@@ -9,6 +9,11 @@ New:
 - `Analyzer` (`createAnalyzer` on npm) takes your own brands, trusted sites and
   blocklist.
 - Visible text: a link that shows one website and opens another is flagged.
+- Badly written links are suspicious whatever name is in them: `https//example.com`,
+  `example..com`, endings that do not exist, "defanged" links and, in messages,
+  links split up as `example .com` or `example dot com`.
+- Another website's name in front of the real one, as in `example.com.other.net`, is
+  suspicious.
 - Reports include the full `url`, the final `destination` of known redirects and the
   imitated `brand`, for link cards.
 - npm: a `phishlint` command, and support for the Edge runtime of Next.js.
@@ -19,7 +24,7 @@ Better:
   and 37.3% to 44.7% on OpenPhish. False alarms on popular sites stayed at 1.3%.
 - New brands, including AT&T Mail, WeTransfer, CBE Birr, Awash Bank, Dashen Bank and
   Bank of Abyssinia.
-- The browser download is about 325 KB instead of 480 KB.
+- The browser download is about 332 KB instead of 480 KB.
 
 Changed:
 

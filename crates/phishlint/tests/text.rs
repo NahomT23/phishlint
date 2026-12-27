@@ -59,6 +59,102 @@ fn compares_visible_text_with_the_link() {
 }
 
 #[test]
+fn finds_badly_written_links_in_messages() {
+    for (text, link, url) in [
+        (
+            "go to htp://smallshop.com now",
+            "htp://smallshop.com",
+            "http://smallshop.com/",
+        ),
+        (
+            "go to https//smallshop.com/a, ok",
+            "https//smallshop.com/a",
+            "https://smallshop.com/a",
+        ),
+        (
+            "go to https:/smallshop.com.",
+            "https:/smallshop.com",
+            "https://smallshop.com/",
+        ),
+        (
+            "(https:smallshop.com)",
+            "https:smallshop.com",
+            "https://smallshop.com/",
+        ),
+        (
+            "go to smallshop .com now",
+            "smallshop .com",
+            "https://smallshop.com/",
+        ),
+        ("smallshop . com", "smallshop . com", "https://smallshop.com/"),
+        ("smallshop dot com", "smallshop dot com", "https://smallshop.com/"),
+        (
+            "smallshop (dot) shop!",
+            "smallshop (dot) shop",
+            "https://smallshop.shop/",
+        ),
+        (
+            "smallshop .shop/pay today",
+            "smallshop .shop/pay",
+            "https://smallshop.shop/pay",
+        ),
+        (
+            "https://smallshop .com/x",
+            "https://smallshop .com/x",
+            "https://smallshop.com/x",
+        ),
+        ("በsmallshop .com ይግቡ", "smallshop .com", "https://smallshop.com/"),
+        (
+            "https://smallshop.c0m",
+            "https://smallshop.c0m",
+            "https://smallshop.c0m/",
+        ),
+    ] {
+        let r = analyze_text(text);
+        assert_eq!(r.links.len(), 1, "{text}: {r:?}");
+        let found = &r.links[0];
+        assert_eq!(
+            (found.text.as_str(), &text[found.start..found.end]),
+            (link, link),
+            "{text}"
+        );
+        assert_eq!(found.report.url.as_deref(), Some(url), "{text}");
+        assert!(found.report.has(Check::Malformed), "{text}: {r:?}");
+        assert!(r.verdict >= Verdict::Suspicious, "{text}: {r:?}");
+    }
+    assert_eq!(
+        analyze_text("type paypa1 .top in your browser").verdict,
+        Verdict::HighRisk
+    );
+}
+
+#[test]
+fn ordinary_sentences_are_not_split_links() {
+    for text in [
+        "I bought the .com domain and a .org too",
+        "our .com is down",
+        "the dot com bubble, early dot com era",
+        "Amazon dot com company history",
+        "I use .net and Microsoft .NET and asp .net core",
+        "Thanks. info below. online now. shop later . site is up",
+        "I like it .so do you",
+        "connect the dot in this picture",
+        "polka dot shoes and a red dot on top",
+        "edit the .env and .me files, or config .rs",
+        "It works on http/2 and HTTP/1.1.",
+        "http and https/tls are different",
+        "See https://example.com...and https://example.com,then https://example.com.Then",
+        "either/or.this and/or.that",
+        "cp -r .next/static out",
+        "https://example.com .com",
+        "wait . . . what",
+    ] {
+        let r = analyze_text(text);
+        assert_eq!(r.verdict, Verdict::NoSignals, "{text}: {r:?}");
+    }
+}
+
+#[test]
 fn padding_does_not_hide_a_link() {
     let long = format!("https://paypa1.com/{}", "a".repeat(MAX_LINK_LEN));
     let r = analyze_text(&long);
@@ -83,6 +179,13 @@ fn stays_fast_on_hostile_text() {
         "a.",
         "በ",
         "[.]",
+        "a .com ",
+        "ab .com ",
+        " . ",
+        " dot com",
+        "http//a.co/",
+        "https:/",
+        "https://a.co,x",
         "https://a/https://b;",
     ] {
         let text = piece.repeat(100_000 / piece.len());

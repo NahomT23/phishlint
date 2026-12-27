@@ -23,7 +23,8 @@ static BUILT_IN: LazyLock<Analyzer> = LazyLock::new(Analyzer::new);
 /// Analyzes one link and explains any warning signs.
 ///
 /// The text is read the way a browser would read it. A missing `https://` is
-/// fine, and so are "defanged" links such as `hxxp://example[.]com`. Nothing is
+/// fine. "Defanged" links such as `hxxp://example[.]com` are understood, but count
+/// as badly written. Nothing is
 /// opened or looked up, so this is fine to call on live phishing links.
 ///
 /// Use an [`Analyzer`] to add your own brands, trusted sites or blocklist.

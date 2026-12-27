@@ -7,6 +7,7 @@ export const cases = [
   ["https://paypal.io", "no_signals", "unconfirmed_brand", "paypal.io"],
   ["https://www.paypal.com/signin", "no_signals", undefined, "paypal.com"],
   ["https://\u4f8b\u3048.jp", "no_signals", undefined, "xn--r8jz45g.jp"],
+  ["https//example.com", "suspicious", "malformed", "example.com"],
   ["http://192.168.1.1", "no_signals", "ip_host", undefined],
 ];
 
@@ -34,6 +35,8 @@ export async function check({ analyze, analyzeText, createAnalyzer }) {
   same("links", report.links.map((l) => l.text), ["https://example.com", "paypa1.com/login"]);
   same("positions", report.links.map((l) => message.slice(l.start, l.end)), report.links.map((l) => l.text));
   same("message verdict", report.verdict, "high_risk");
+  const split = await analyzeText("go to smallshop .com now");
+  same("split link", [split.verdict, split.links[0]?.text, split.links[0]?.report.url], ["suspicious", "smallshop .com", "https://smallshop.com/"]);
   same("no links", await analyzeText("hello"), { score: 0, verdict: "no_signals", links: [] });
 
   const misleading = await analyze("https://evil.example", { text: "www.paypal.com" });

@@ -231,7 +231,7 @@ fn is_typo_candidate(word: &str) -> bool {
 
 /// Whether one insertion, deletion, substitution or swap of neighbours turns
 /// `a` into `b`. Runs in linear time without allocating.
-fn one_edit_apart(a: &str, b: &str) -> bool {
+pub(crate) fn one_edit_apart(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     if long.len() - short.len() > 1 {
