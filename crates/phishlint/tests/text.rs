@@ -17,7 +17,7 @@ fn scores_a_message_by_its_riskiest_link() {
 
 #[test]
 fn doubtful_links_are_reported_only_when_risky() {
-    assert!(analyze_text("open src/main.rs and notes.zip").links.is_empty());
+    assert_eq!(analyze_text("open src/main.rs and notes.zip").links.len(), 0);
     assert_eq!(analyze_text("done.It is").links.len(), 0);
     assert_eq!(analyze_text("Paypal-Login.Top").verdict, Verdict::HighRisk);
 }
