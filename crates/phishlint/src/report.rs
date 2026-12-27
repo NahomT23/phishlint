@@ -61,6 +61,8 @@ macro_rules! checks {
 }
 
 checks! {
+    /// The link or its site is on the blocklist given to the [`Analyzer`](crate::Analyzer).
+    Blocked => "blocked",
     /// A brand name appears on a domain the brand does not own.
     BrandMisplaced => "brand_misplaced",
     /// A brand name is on a country ending, such as `paypal.io`. It may be the
