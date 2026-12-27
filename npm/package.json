@@ -1,13 +1,19 @@
 {
   "name": "phishlint",
-  "version": "0.1.0",
-  "description": "Fast, offline phishing link analysis: a risk score with plain-language reasons",
+  "version": "0.2.0",
+  "description": "Fast, offline phishing detection for links and messages: a risk score with plain-language reasons",
   "keywords": [
     "phishing",
+    "phishing-detection",
+    "anti-phishing",
     "url",
+    "link",
     "security",
+    "scam",
     "homoglyph",
     "typosquatting",
+    "telegram-bot",
+    "discord-bot",
     "wasm"
   ],
   "license": "MIT OR Apache-2.0",
@@ -21,13 +27,17 @@
   "exports": {
     ".": {
       "types": "./index.d.ts",
+      "edge-light": "./edge.js",
       "node": "./node.js",
       "default": "./browser.js"
     }
   },
   "types": "./index.d.ts",
   "files": [
+    "api.js",
     "browser.js",
+    "cli.js",
+    "edge.js",
     "node.js",
     "index.d.ts",
     "wasm",
@@ -39,11 +49,16 @@
   },
   "scripts": {
     "build": "node build.js",
-    "test": "node --test test/node.test.js",
+    "test": "node --test test/node.test.js test/cli.test.js",
     "test:browser": "node --test test/browser.test.js",
     "prepack": "node build.js"
   },
   "devDependencies": {
     "binaryen": "134.0.0"
+  },
+  "homepage": "https://github.com/NahomT23/phishlint/tree/main/npm#readme",
+  "bugs": "https://github.com/NahomT23/phishlint/issues",
+  "bin": {
+    "phishlint": "cli.js"
   }
 }

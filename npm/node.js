@@ -1,12 +1,14 @@
-import { initSync, analyze as analyzeNow } from "./wasm/phishlint.js";
+import { createApi } from "./api.js";
 import bytes from "./wasm/bytes.js";
+import { initSync } from "./wasm/phishlint.js";
 
 let ready = false;
 
-export async function analyze(link) {
+function load() {
   if (!ready) {
     initSync({ module: Buffer.from(bytes, "base64") });
     ready = true;
   }
-  return analyzeNow(link);
 }
+
+export const { analyze, analyzeText, createAnalyzer } = createApi(load);

@@ -20,14 +20,14 @@ if (manifest.version !== rustVersion) {
   throw new Error(`package.json says ${manifest.version}, but Cargo.toml says ${rustVersion}`);
 }
 
-run("cargo", ["build", "--locked", "--release", "-p", "phishlint-wasm", "--target", "wasm32-unknown-unknown"]);
+run("cargo", ["build", "--locked", "--profile", "wasm", "-p", "phishlint-wasm", "--target", "wasm32-unknown-unknown"]);
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 const targetDir = process.env.CARGO_TARGET_DIR ?? join(root, "target");
 run(process.env.WASM_BINDGEN ?? "wasm-bindgen", [
   "--target", "web", "--no-typescript", "--out-dir", out, "--out-name", "phishlint",
-  join(targetDir, "wasm32-unknown-unknown", "release", "phishlint_wasm.wasm"),
+  join(targetDir, "wasm32-unknown-unknown", "wasm", "phishlint_wasm.wasm"),
 ]);
 
 const file = join(out, "phishlint_bg.wasm");

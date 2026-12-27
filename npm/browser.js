@@ -1,13 +1,15 @@
-import init, { analyze as analyzeNow } from "./wasm/phishlint.js";
+import { createApi } from "./api.js";
+import init from "./wasm/phishlint.js";
 
 let ready;
 
-export async function analyze(link) {
+function load() {
   // Load once. After a failed download, let the next call try again.
   ready ??= init().catch((error) => {
     ready = undefined;
     throw error;
   });
-  await ready;
-  return analyzeNow(link);
+  return ready;
 }
+
+export const { analyze, analyzeText, createAnalyzer } = createApi(load);
