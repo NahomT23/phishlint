@@ -15,6 +15,9 @@ pub(crate) struct Brand {
     /// The keyword is also an everyday word, or unrelated sites often use it, so
     /// it needs stronger evidence.
     pub everyday: bool,
+    /// All its domains are listed, so the name on any other ending is a warning
+    /// sign. Most brands have more country sites than can be listed.
+    pub one_site: bool,
 }
 
 macro_rules! brands {
@@ -23,11 +26,13 @@ macro_rules! brands {
             keyword: Cow::Borrowed($keyword),
             name: Cow::Borrowed($name),
             domains: Cow::Borrowed(&[$(Cow::Borrowed($domain)),*]),
-            everyday: brands!(@$kind),
+            everyday: brands!(@everyday $kind), one_site: brands!(@one_site $kind),
         }),*];
     };
-    (@unique) => { false };
-    (@everyday) => { true };
+    (@everyday everyday) => { true };
+    (@everyday $other:ident) => { false };
+    (@one_site one_site) => { true };
+    (@one_site $other:ident) => { false };
 }
 
 brands! {
@@ -42,10 +47,12 @@ brands! {
     unique "gmail" "Gmail" ["gmail.com" "googlemail.com"]
     unique "youtube" "YouTube" ["youtube.com" "youtu.be" "youtube-nocookie.com" "ytimg.com"]
     everyday "apple" "Apple" ["apple.com" "apple-cloudkit.com" "apple-dns.net" "cdn-apple.com" "mzstatic.com"]
-    everyday "icloud" "iCloud" ["icloud.com" "icloud-content.com" "me.com"]
+    unique "appleid" "Apple" ["apple.com"]
+    unique "icloud" "iCloud" ["icloud.com" "icloud-content.com" "me.com"]
     unique "itunes" "iTunes" ["itunes.com"]
     unique "yahoo" "Yahoo" ["yahoo.com" "yahoo.net" "yahooapis.com" "yahooinc.com"]
     unique "adobe" "Adobe" ["adobe.com" "adobe.io" "adobelogin.com" "adobesign.com" "typekit.net" "adobeconnect.com"]
+    unique "wetransfer" "WeTransfer" ["wetransfer.com" "wetransfer.net"]
     unique "dropbox" "Dropbox" ["dropbox.com" "dropboxusercontent.com" "dropboxapi.com" "dropbox.tech" "getdropbox.com" "dropboxstatic.com"]
     unique "docusign" "DocuSign" ["docusign.com" "docusign.net"]
     everyday "zoom" "Zoom" ["zoom.us" "zoom.com"]
@@ -86,7 +93,7 @@ brands! {
     unique "wechat" "WeChat" ["wechat.com" "wechatpay.cn"]
     unique "viber" "Viber" ["viber.com"]
     unique "vkontakte" "VK" ["vk.com"]
-    unique "roblox" "Roblox" ["roblox.com" "rbxcdn.com"]
+    one_site "roblox" "Roblox" ["roblox.com" "rbxcdn.com"]
     // Payments
     unique "paypal" "PayPal" ["paypal.com" "paypal.co" "paypal.me" "paypalobjects.com" "paypal-community.com" "paypal-corp.com"]
     unique "venmo" "Venmo" ["venmo.com"]
@@ -94,6 +101,7 @@ brands! {
     unique "zelle" "Zelle" ["zellepay.com"]
     everyday "stripe" "Stripe" ["stripe.com" "stripe.network"]
     everyday "wise" "Wise" ["wise.com"]
+    unique "ubsbank" "UBS" ["ubs.com"]
     unique "revolut" "Revolut" ["revolut.com" "revolut.me"]
     unique "payoneer" "Payoneer" ["payoneer.com"]
     unique "skrill" "Skrill" ["skrill.com"]
@@ -166,6 +174,10 @@ brands! {
     unique "gtbank" "GTBank" ["gtbank.com"]
     unique "zenithbank" "Zenith Bank" ["zenithbank.com"]
     unique "equitybank" "Equity Bank" ["equitybankgroup.com" "equitygroupholdings.com"]
+    unique "cbebirr" "CBE Birr" ["combanketh.et"]
+    unique "awashbank" "Awash Bank" ["awashbank.com"]
+    unique "dashenbank" "Dashen Bank" ["dashenbanksc.com"]
+    unique "bankofabyssinia" "Bank of Abyssinia" ["bankofabyssinia.com"]
     unique "combanketh" "Commercial Bank of Ethiopia" ["combanketh.et"]
     unique "icicibank" "ICICI Bank" ["icicibank.com"]
     unique "hdfcbank" "HDFC Bank" ["hdfcbank.com"]
@@ -186,13 +198,13 @@ brands! {
     unique "bancolombia" "Bancolombia" ["bancolombia.com"]
     unique "banamex" "Banamex" ["banamex.com"]
     // Crypto
-    unique "coinbase" "Coinbase" ["coinbase.com"]
+    one_site "coinbase" "Coinbase" ["coinbase.com"]
     unique "binance" "Binance" ["binance.com" "binance.us" "binance.org" "binance.vision"]
     everyday "kraken" "Kraken" ["kraken.com"]
-    unique "metamask" "MetaMask" ["metamask.io"]
+    one_site "metamask" "MetaMask" ["metamask.io"]
     everyday "ledger" "Ledger" ["ledger.com"]
-    unique "trezor" "Trezor" ["trezor.io"]
-    unique "trustwallet" "Trust Wallet" ["trustwallet.com"]
+    one_site "trezor" "Trezor" ["trezor.io"]
+    one_site "trustwallet" "Trust Wallet" ["trustwallet.com"]
     everyday "blockchain" "Blockchain.com" ["blockchain.com" "blockchain.info"]
     unique "opensea" "OpenSea" ["opensea.io"]
     unique "uniswap" "Uniswap" ["uniswap.org"]
@@ -267,6 +279,7 @@ brands! {
     unique "ryanair" "Ryanair" ["ryanair.com"]
     // Phone and internet providers
     unique "verizon" "Verizon" ["verizon.com" "verizonwireless.com" "verizonmedia.com" "verizon.net"]
+    unique "attmail" "AT&T" ["att.com" "att.net"]
     unique "xfinity" "Xfinity" ["xfinity.com" "comcast.net" "comcast.com"]
     unique "tmobile" "T-Mobile" ["t-mobile.com"]
     unique "vodafone" "Vodafone" ["vodafone.com" "vodafonemail.de"]

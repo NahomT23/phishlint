@@ -82,8 +82,27 @@ impl Brands {
                 let (brand, _) = swapped_back(label).find_map(|l| self.find_spelled(&l))?;
                 Some((brand, Kind::Swapped))
             })
+            .or_else(|| self.find_mirrored(label))
             .or_else(|| self.find_typo(label))
             .or_else(|| self.find_inside(label))
+            .or_else(|| {
+                let (brand, _) = swapped_back(label).find_map(|l| self.find_inside(&l))?;
+                Some((brand, Kind::Swapped))
+            })
+    }
+
+    /// `l` and `i` look the same in many fonts, as in `appleld`.
+    fn find_mirrored(&self, label: &str) -> Option<(&Brand, Kind)> {
+        let same = |a: u8, b: u8| a == b || matches!((a, b), (b'l', b'i') | (b'i', b'l'));
+        let brand = label.split('-').find_map(|word| {
+            self.all().find(|b| {
+                !b.everyday
+                    && b.keyword.len() >= MIN_TYPO_LEN
+                    && b.keyword.len() == word.len()
+                    && word.bytes().zip(b.keyword.bytes()).all(|(a, b)| same(a, b))
+            })
+        })?;
+        Some((brand, Kind::Swapped))
     }
 
     fn find_inside(&self, label: &str) -> Option<(&Brand, Kind)> {
@@ -93,6 +112,8 @@ impl Brands {
                 && b.keyword.len() < label.len()
                 && label.contains(&*b.keyword)
                 && !only_in_ordinary_words(label, &b.keyword)
+                // Many names end in "i" before "cloud", as in `huaweicloud`.
+                && (b.keyword != "icloud" || label.starts_with("icloud"))
         })?;
         Some((brand, Kind::Inside))
     }
@@ -268,6 +289,9 @@ mod tests {
             ("app1e-id", "Apple", Kind::Swapped),
             ("1nstagram", "Instagram", Kind::Swapped),
             ("k1arna", "Klarna", Kind::Swapped),
+            ("appleld", "Apple", Kind::Swapped),
+            ("relayg00gle", "Google", Kind::Swapped),
+            ("ld-icloud", "iCloud", Kind::Word),
             ("paypall", "PayPal", Kind::Typo),
             ("gogole", "Google", Kind::Typo),
             ("wise-login", "Wise", Kind::WithLure),
@@ -305,6 +329,8 @@ mod tests {
             "trackwise",
             "helpwise",
             "zoominfo",
+            "ivanticloud",
+            "e911cloud",
             "",
         ] {
             assert!(Brands::default().find(label).is_none(), "{label}");

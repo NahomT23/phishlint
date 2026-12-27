@@ -64,7 +64,7 @@ pub(crate) fn imitated_brand<'b>(name: &Name, url: &Url, brands: &'b Brands) -> 
     if RENTED_SUBDOMAINS.contains(&name.domain()) {
         return find_imitation(name.subdomain().split('.'), name, brands);
     }
-    publishes_by_path(&name.ascii)
+    (publishes_by_path(&name.ascii) || name.shared_hosting)
         .then(|| find_imitation(url.path().split('/').filter(|p| !p.is_empty()), name, brands))
         .flatten()
 }
