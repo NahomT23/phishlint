@@ -9,6 +9,7 @@ mod parse;
 mod random;
 mod report;
 mod services;
+mod suffix;
 mod text;
 
 use std::sync::LazyLock;

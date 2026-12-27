@@ -363,7 +363,7 @@ fn bare_host(
 fn is_real_host(host: &str) -> bool {
     match parse::parse(host) {
         Ok(Link::Web(link)) => match &link.host {
-            HostInfo::Name(name) => psl::domain(name.ascii.as_bytes()).is_some_and(|d| d.suffix().is_known()),
+            HostInfo::Name(name) => name.known_suffix && !name.bare_suffix,
             HostInfo::Ip(_) => false,
         },
         _ => false,

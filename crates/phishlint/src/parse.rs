@@ -4,7 +4,10 @@ use std::{borrow::Cow, net::IpAddr};
 
 use url::{Host, Url};
 
-use crate::AnalyzeError;
+use crate::{
+    AnalyzeError,
+    suffix::{self, Kind},
+};
 
 /// Longest accepted input, in bytes.
 pub const MAX_LINK_LEN: usize = 8192;
@@ -42,34 +45,38 @@ pub(crate) struct Name {
     suffix_start: usize,
     /// The suffix belongs to a company that hosts other people's pages.
     pub shared_hosting: bool,
+    /// The whole name is a public suffix, such as `com` or `github.io`.
+    pub bare_suffix: bool,
+    /// The ending really exists.
+    pub known_suffix: bool,
 }
 
 impl Name {
     fn new(ascii: &str) -> Self {
         let ascii = ascii.trim_end_matches('.').to_owned();
         let (unicode, _) = idna::domain_to_unicode(&ascii);
-        let (domain_len, suffix_len, shared_hosting) = match psl::domain(ascii.as_bytes()) {
-            Some(d) => {
-                let suffix = d.suffix();
-                (
-                    d.as_bytes().len(),
-                    suffix.as_bytes().len(),
-                    suffix.typ() == Some(psl::Type::Private),
-                )
-            }
-            // A bare suffix or a single label, such as `github.io` or `localhost`.
-            None => (
-                ascii.len(),
-                ascii.rfind('.').map_or(0, |i| ascii.len() - i - 1),
-                false,
-            ),
+        let (suffix_len, kind) = suffix::find(&ascii);
+        // A bare suffix or a single label, such as `github.io` or `localhost`, has
+        // nothing in front that somebody registered.
+        // Neither has an empty label, as in `.com`.
+        let bare = ascii[..ascii.len() - suffix_len]
+            .strip_suffix('.')
+            .is_none_or(|name| name.is_empty() || name.ends_with('.'));
+        let (domain_len, suffix_len) = if bare {
+            (ascii.len(), ascii.rfind('.').map_or(0, |i| ascii.len() - i - 1))
+        } else {
+            let name = &ascii[..ascii.len() - suffix_len - 1];
+            let label = name.len() - name.rfind('.').map_or(0, |i| i + 1);
+            (label + 1 + suffix_len, suffix_len)
         };
         Self {
             domain_start: ascii.len() - domain_len,
             suffix_start: ascii.len() - suffix_len,
             ascii,
             unicode,
-            shared_hosting,
+            shared_hosting: !bare && kind == Kind::Hosting,
+            bare_suffix: bare && kind != Kind::Unknown,
+            known_suffix: kind != Kind::Unknown,
         }
     }
 

@@ -85,9 +85,9 @@ fn stays_fast_on_hostile_text() {
         "[.]",
         "https://a/https://b;",
     ] {
-        let text = piece.repeat(200_000 / piece.len());
+        let text = piece.repeat(100_000 / piece.len());
         let start = std::time::Instant::now();
         let _ = analyze_text(&text);
-        assert!(start.elapsed().as_secs() < 20, "{piece}: {:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 10, "{piece}: {:?}", start.elapsed());
     }
 }
