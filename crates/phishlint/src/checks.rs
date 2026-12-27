@@ -31,7 +31,15 @@ impl Findings {
             check,
             weight,
             message: message.into(),
+            brand: None,
         });
+    }
+
+    fn add_brand(&mut self, check: Check, weight: u8, brand: &str, message: impl Into<String>) {
+        self.add(check, weight, message);
+        if let Some(reason) = self.0.last_mut() {
+            reason.brand = Some(brand.to_owned());
+        }
     }
 }
 
@@ -73,9 +81,10 @@ pub(crate) fn run(link: &WebLink, rules: &Rules, depth: usize) -> Findings {
                 domain_shape(name, &mut out);
             }
             if let Some(brand) = services::imitated_brand(name, &link.url, &rules.brands) {
-                out.add(
+                out.add_brand(
                     Check::BrandMisplaced,
                     45,
+                    brand,
                     format!(
                         "Uses the name {brand} on {}, where anyone can publish a page",
                         name.ascii
@@ -127,24 +136,26 @@ fn brands(name: &Name, rules: &Rules, out: &mut Findings) {
                 // two-letter ending is only worth a note.
                 let country_site = tld.len() == 2 && !risky && !name.shared_hosting;
                 if country_site && !brand.everyday {
-                    out.add(
+                    out.add_brand(
                         Check::UnconfirmedBrand,
                         NOTE_ONLY,
+                        brand_name,
                         format!("Uses the name {brand_name} on an ending we don't recognise, .{}", name.suffix()),
                     );
                 } else if (risky || !brand.everyday) && !country_site {
-                    out.add(Check::BrandMisplaced, 35, format!("Uses the name {brand_name}, but {domain} is not a known {brand_name} domain"));
+                    out.add_brand(Check::BrandMisplaced, 35, brand_name, format!("Uses the name {brand_name}, but {domain} is not a known {brand_name} domain"));
                 }
             }
-            Kind::WithLure => out.add(
+            Kind::WithLure => out.add_brand(
                 Check::BrandMisplaced,
                 60,
+                brand_name,
                 format!("Adds a number or words like \"login\" to the name {brand_name}, but {domain} is not a known {brand_name} domain"),
             ),
-            Kind::Word | Kind::Inside => out.add(Check::BrandMisplaced, 40, format!("Contains the name {brand_name}, but {domain} is not a known {brand_name} domain")),
-            Kind::Hyphenated => out.add(Check::BrandLookalike, 45, format!("{domain} is {brand_name} with hyphens added")),
-            Kind::Swapped => out.add(Check::BrandLookalike, 65, format!("{domain} swaps characters to look like {brand_name}")),
-            Kind::Typo => out.add(Check::BrandLookalike, 45, format!("{domain} is one letter away from {brand_name}")),
+            Kind::Word | Kind::Inside => out.add_brand(Check::BrandMisplaced, 40, brand_name, format!("Contains the name {brand_name}, but {domain} is not a known {brand_name} domain")),
+            Kind::Hyphenated => out.add_brand(Check::BrandLookalike, 45, brand_name, format!("{domain} is {brand_name} with hyphens added")),
+            Kind::Swapped => out.add_brand(Check::BrandLookalike, 65, brand_name, format!("{domain} swaps characters to look like {brand_name}")),
+            Kind::Typo => out.add_brand(Check::BrandLookalike, 45, brand_name, format!("{domain} is one letter away from {brand_name}")),
         }
     }
 
@@ -181,9 +192,10 @@ fn subdomain_brand(name: &Name, rules: &Rules, out: &mut Findings) {
         for next in labels[i + 1..].iter().take(2) {
             end += 1 + next.len();
             if let Some(brand) = rules.brands.official(&sub[start..end]) {
-                out.add(
+                out.add_brand(
                     Check::BrandMisplaced,
                     65,
+                    &brand.name,
                     format!(
                         "Starts with {}, but the real domain is {domain}, which {} does not own",
                         &sub[start..end],
@@ -199,9 +211,10 @@ fn subdomain_brand(name: &Name, rules: &Rules, out: &mut Findings) {
     if let (Some(last), Some((ending, _))) = (labels.last(), name.label().split_once('-')) {
         let shown = format!("{last}.{ending}");
         if let Some(brand) = rules.brands.official(&shown) {
-            out.add(
+            out.add_brand(
                 Check::BrandMisplaced,
                 65,
+                &brand.name,
                 format!(
                     "Looks like {shown}, but the real domain is {domain}, which {} does not own",
                     brand.name
@@ -223,16 +236,18 @@ fn subdomain_brand(name: &Name, rules: &Rules, out: &mut Findings) {
     if let Some((brand, kind)) = found {
         let brand = &brand.name;
         if kind == Kind::Swapped {
-            out.add(
+            out.add_brand(
                 Check::BrandLookalike,
                 50,
+                brand,
                 format!("The subdomain imitates {brand}, but the real domain is {domain}"),
             );
         } else {
             let weight = if kind == Kind::WithLure { 45 } else { 35 };
-            out.add(
+            out.add_brand(
                 Check::BrandMisplaced,
                 weight,
+                brand,
                 format!("Mentions {brand} in the subdomain, but the real domain is {domain}"),
             );
         }
@@ -260,9 +275,10 @@ fn foreign_letters(name: &Name, rules: &Rules, out: &mut Findings) {
     });
     // Look at every label for a brand first: an odd label in front must not hide it.
     if let Some((brand, _)) = brand {
-        out.add(
+        out.add_brand(
             Check::Homoglyph,
             75,
+            &brand.name,
             format!(
                 "Uses look-alike letters from another alphabet to imitate {}",
                 brand.name
@@ -275,9 +291,10 @@ fn foreign_letters(name: &Name, rules: &Rules, out: &mut Findings) {
             format!("\"{label}\" mixes letters from different alphabets, a common way to fake a name"),
         );
     } else if let Some(brand) = labels().find_map(|l| brand_beside_other_script(l, rules)) {
-        out.add(
+        out.add_brand(
             Check::BrandMisplaced,
             40,
+            brand,
             format!(
                 "Contains the name {brand}, but {} is not a known {brand} domain",
                 name.domain()
@@ -481,11 +498,15 @@ fn path_and_query(link: &WebLink, rules: &Rules, out: &mut Findings) {
     if let HostInfo::Name(name) = &link.host {
         let fake = path
             .split('/')
-            .find(|s| s.contains('.') && rules.brands.official(&s.to_ascii_lowercase()).is_some());
-        if let Some(segment) = fake.filter(|_| !is_official(name, rules) && !rules.is_trusted(&name.ascii)) {
-            out.add(
+            .filter(|s| s.contains('.'))
+            .find_map(|s| Some((s, rules.brands.official(&s.to_ascii_lowercase())?)));
+        if let Some((segment, brand)) =
+            fake.filter(|_| !is_official(name, rules) && !rules.is_trusted(&name.ascii))
+        {
+            out.add_brand(
                 Check::BrandMisplaced,
                 15,
+                &brand.name,
                 format!(
                     "Shows {segment} later in the link, but the real domain is {}",
                     name.domain()
@@ -495,16 +516,33 @@ fn path_and_query(link: &WebLink, rules: &Rules, out: &mut Findings) {
     }
 }
 
+/// The link inside a known redirect link.
+fn redirect_target(link: &WebLink) -> Option<Box<WebLink>> {
+    let HostInfo::Name(name) = &link.host else {
+        return None;
+    };
+    match parse::parse(&services::redirect_target(name, &link.url)?) {
+        Ok(Link::Web(target)) => Some(target),
+        _ => None,
+    }
+}
+
+/// Where a known redirect link finally leads.
+pub(crate) fn destination(link: &WebLink) -> Option<String> {
+    let mut last = redirect_target(link)?;
+    for _ in 0..MAX_REDIRECTS {
+        match redirect_target(&last) {
+            Some(next) => last = next,
+            None => break,
+        }
+    }
+    Some(last.url.into())
+}
+
 /// Handles links such as `google.com/url?q=...`, whose real destination is a
 /// known part of the link. Returns whether this is one.
 fn redirect(link: &WebLink, rules: &Rules, depth: usize, out: &mut Findings) -> bool {
-    let HostInfo::Name(name) = &link.host else {
-        return false;
-    };
-    let Some(target) = services::redirect_target(name, &link.url) else {
-        return false;
-    };
-    let Ok(Link::Web(target)) = parse::parse(&target) else {
+    let Some(target) = redirect_target(link) else {
         return false;
     };
     let host = target.url.host_str().unwrap_or_default();

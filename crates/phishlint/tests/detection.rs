@@ -312,6 +312,42 @@ fn reports_are_consistent() {
 }
 
 #[test]
+fn gives_what_a_link_card_needs() {
+    let url = |link: &str| report(link).url;
+    assert_eq!(
+        url("example.com/a b").as_deref(),
+        Some("https://example.com/a%20b")
+    );
+    assert_eq!(
+        url("hxxp://example[.]com").as_deref(),
+        Some("http://example.com/")
+    );
+    // Never offered as something to click.
+    assert_eq!(url("javascript:alert(1)"), None);
+
+    let r = report(
+        "https://www.google.com/url?q=https%3A%2F%2Fl.facebook.com%2Fl.php%3Fu%3Dhttps%253A%252F%252Fpaypa1.com%252Fx",
+    );
+    assert_eq!(r.destination.as_deref(), Some("https://paypa1.com/x"));
+    assert_eq!(r.host.as_deref(), Some("www.google.com"));
+    assert_eq!(report("https://example.com/?u=https://a.com").destination, None);
+
+    for link in [
+        "https://paypa1.com",
+        "https://paypal.io",
+        "https://paypal-login.com",
+        "https://paypal.com.evil.net",
+        "https://paypal.evil.net",
+        "https://p\u{430}ypal.com",
+        "https://evil.net/paypal.com",
+        "https://telegra.ph/PayPal-login-12-01",
+    ] {
+        assert_eq!(report(link).reasons[0].brand.as_deref(), Some("PayPal"), "{link}");
+    }
+    assert_eq!(report("https://bit.ly/a").reasons[0].brand, None);
+}
+
+#[test]
 fn explains_errors() {
     assert_eq!(analyze(""), Err(AnalyzeError::Empty));
     assert_eq!(analyze("mailto:a@b.com"), Err(AnalyzeError::UnsupportedScheme));
