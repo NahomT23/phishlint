@@ -8,12 +8,15 @@ mod matching;
 mod parse;
 mod report;
 mod services;
+mod text;
 
 use std::sync::LazyLock;
 
 pub use analyzer::{Analyzer, SetupError};
 pub use parse::MAX_LINK_LEN;
-pub use report::{AnalyzeError, Check, Reason, Report, Verdict};
+pub use report::{AnalyzeError, Check, FoundLink, Reason, Report, TextReport, Verdict};
+
+static BUILT_IN: LazyLock<Analyzer> = LazyLock::new(Analyzer::new);
 
 /// Analyzes one link and explains any warning signs.
 ///
@@ -40,6 +43,23 @@ pub use report::{AnalyzeError, Check, Reason, Report, Verdict};
 /// # Ok::<(), phishlint::AnalyzeError>(())
 /// ```
 pub fn analyze(link: &str) -> Result<Report, AnalyzeError> {
-    static BUILT_IN: LazyLock<Analyzer> = LazyLock::new(Analyzer::new);
     BUILT_IN.analyze(link)
+}
+
+/// Finds and analyzes every link in a message.
+///
+/// See [`Analyzer::analyze_text`].
+///
+/// # Examples
+///
+/// ```
+/// use phishlint::{Verdict, analyze_text};
+///
+/// let report = analyze_text("Your parcel is waiting: usps.com-track.top/pay. Thank you!");
+/// assert_eq!(report.verdict, Verdict::HighRisk);
+/// assert_eq!(report.links[0].text, "usps.com-track.top/pay");
+/// ```
+#[must_use]
+pub fn analyze_text(text: &str) -> TextReport {
+    BUILT_IN.analyze_text(text)
 }

@@ -1,11 +1,12 @@
 use std::{borrow::Cow, collections::HashSet, error::Error, fmt};
 
 use crate::{
-    AnalyzeError, Report,
+    AnalyzeError, Check, FoundLink, MAX_LINK_LEN, Reason, Report, TextReport, Verdict,
     brands::Brand,
     checks,
     matching::Brands,
     parse::{self, HostInfo, Link, WebLink},
+    text,
 };
 
 /// Shorter names turn up by chance in too many domains.
@@ -146,13 +147,91 @@ impl Analyzer {
     /// Returns an [`AnalyzeError`] if the text is not a link to a web page. This
     /// does not mean it is harmless.
     pub fn analyze(&self, link: &str) -> Result<Report, AnalyzeError> {
+        self.check(link, None)
+    }
+
+    /// Analyzes a link whose visible text differs from its address, such as an
+    /// HTML link, a button or a Telegram text link.
+    ///
+    /// Text that shows one website while the link opens another is flagged.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`analyze`](Self::analyze).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use phishlint::{Analyzer, Check};
+    ///
+    /// let report = Analyzer::new().analyze_with_text("https://evil.example", "www.paypal.com")?;
+    /// assert!(report.has(Check::MisleadingText));
+    /// # Ok::<(), phishlint::AnalyzeError>(())
+    /// ```
+    pub fn analyze_with_text(&self, link: &str, visible_text: &str) -> Result<Report, AnalyzeError> {
+        self.check(link, Some(visible_text))
+    }
+
+    /// Finds and analyzes every link in a message.
+    ///
+    /// Links are found with or without `https://`, next to punctuation, in
+    /// Markdown, and in text without spaces. E-mail addresses are skipped. The
+    /// result takes the score of the riskiest link; the words around the links are
+    /// not judged.
+    ///
+    /// There is no length limit, so limit untrusted text yourself.
+    #[must_use]
+    pub fn analyze_text(&self, text: &str) -> TextReport {
+        let links = text::find_links(text).into_iter().filter_map(|found| {
+            let link = &text[found.range.clone()];
+            let label = found.label.map(|l| &text[l]);
+            let report = if link.len() > MAX_LINK_LEN {
+                self.check_long(link)
+            } else {
+                self.check(link, label).ok()?
+            };
+            (!found.loose || report.verdict != Verdict::NoSignals).then(|| FoundLink {
+                text: link.to_owned(),
+                start: found.range.start,
+                end: found.range.end,
+                report,
+            })
+        });
+        TextReport::new(links.collect())
+    }
+
+    /// Padding a link must not be a way to avoid being checked.
+    fn check_long(&self, link: &str) -> Report {
+        let mut end = MAX_LINK_LEN;
+        while !link.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut report = self
+            .check(&link[..end], None)
+            .unwrap_or_else(|_| Report::new(Vec::new()));
+        report.add(Reason {
+            check: Check::LongLink,
+            weight: 30,
+            message: "The link is extremely long, so only its first part was checked".to_owned(),
+            brand: None,
+        });
+        // The shortened address would open something else.
+        report.url = None;
+        report
+    }
+
+    fn check(&self, link: &str, visible_text: Option<&str>) -> Result<Report, AnalyzeError> {
         let link = match parse::parse(link)? {
             Link::Dangerous(scheme) => {
                 return Ok(Report::new(checks::dangerous_scheme(scheme).0));
             }
             Link::Web(link) => link,
         };
-        let mut report = Report::new(checks::run(&link, &self.rules, 0).0);
+        let mut findings = checks::run(&link, &self.rules, 0);
+        if let Some(shown) = visible_text.and_then(text::shown_link) {
+            checks::visible_text(&link, &shown, &self.rules, &mut findings);
+        }
+        let mut report = Report::new(findings.0);
         report.destination = checks::destination(&link);
         report.url = Some(link.url.into());
         match link.host {
@@ -201,7 +280,7 @@ fn contains_host(list: &HashSet<String>, host: &str) -> bool {
                 .any(|(i, _)| list.contains(&host[i + 1..])))
 }
 
-fn host(link: &WebLink) -> &str {
+pub(crate) fn host(link: &WebLink) -> &str {
     match &link.host {
         HostInfo::Name(name) => &name.ascii,
         HostInfo::Ip(_) => link.url.host_str().unwrap_or_default(),

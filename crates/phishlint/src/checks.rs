@@ -7,7 +7,8 @@ use unicode_security::MixedScript;
 
 use crate::{
     Check, Reason, Verdict,
-    analyzer::Rules,
+    analyzer::{Rules, host},
+    brands::Brand,
     lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::Kind,
     parse::{self, HostInfo, Link, Name, WebLink},
@@ -104,6 +105,35 @@ pub(crate) fn run(link: &WebLink, rules: &Rules, depth: usize) -> Findings {
         }
     }
     out
+}
+
+/// Compares the address people see with the one the link opens.
+pub(crate) fn visible_text(link: &WebLink, shown: &WebLink, rules: &Rules, out: &mut Findings) {
+    let real_host = host(link);
+    let target = destination_link(link);
+    let same = |a: &WebLink| is_own(a, host(shown)) || same_owner(a, shown, rules);
+    // A trusted site may count clicks before sending people on.
+    if same(link) || target.as_deref().is_some_and(same) || rules.is_trusted(real_host) {
+        return;
+    }
+    let shown_host = host(shown);
+    let message = format!("The text shows {shown_host}, but the link opens {real_host}");
+    match owner(shown, rules) {
+        Some(brand) => out.add_brand(Check::MisleadingText, 65, &brand.name, message),
+        None => out.add(Check::MisleadingText, 40, message),
+    }
+}
+
+fn owner<'a>(link: &WebLink, rules: &'a Rules) -> Option<&'a Brand> {
+    match &link.host {
+        HostInfo::Name(name) => rules.brands.official(name.domain()),
+        HostInfo::Ip(_) => None,
+    }
+}
+
+/// Whether one brand owns both, as with `paypal.com` and `paypal.me`.
+fn same_owner(a: &WebLink, b: &WebLink, rules: &Rules) -> bool {
+    matches!((owner(a, rules), owner(b, rules)), (Some(a), Some(b)) if a.name == b.name)
 }
 
 /// Whether a listed brand owns this host.
@@ -529,6 +559,10 @@ fn redirect_target(link: &WebLink) -> Option<Box<WebLink>> {
 
 /// Where a known redirect link finally leads.
 pub(crate) fn destination(link: &WebLink) -> Option<String> {
+    destination_link(link).map(|l| l.url.into())
+}
+
+fn destination_link(link: &WebLink) -> Option<Box<WebLink>> {
     let mut last = redirect_target(link)?;
     for _ in 0..MAX_REDIRECTS {
         match redirect_target(&last) {
@@ -536,7 +570,7 @@ pub(crate) fn destination(link: &WebLink) -> Option<String> {
             None => break,
         }
     }
-    Some(last.url.into())
+    Some(last)
 }
 
 /// Handles links such as `google.com/url?q=...`, whose real destination is a

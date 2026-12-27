@@ -100,6 +100,10 @@ checks! {
     SharedHosting => "shared_hosting",
     /// The link carries another site's address, or is known to redirect there.
     EmbeddedUrl => "embedded_url",
+    /// The text people see shows a different address from the one the link opens.
+    MisleadingText => "misleading_text",
+    /// The link is too long to check in full.
+    LongLink => "long_link",
     /// The link uses an unusual port.
     UnusualPort => "unusual_port",
 }
@@ -176,10 +180,57 @@ impl Report {
         }
     }
 
+    pub(crate) fn add(&mut self, reason: Reason) {
+        self.reasons.push(reason);
+        self.reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
+        self.score = score(&self.reasons);
+        self.verdict = Verdict::from_score(self.score);
+    }
+
     /// Whether a given check found something.
     #[must_use]
     pub fn has(&self, check: Check) -> bool {
         self.reasons.iter().any(|r| r.check == check)
+    }
+}
+
+/// A link found in a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FoundLink {
+    /// The link as written in the message.
+    pub text: String,
+    /// Where it starts in the message, in bytes.
+    pub start: usize,
+    /// Where it ends in the message, in bytes.
+    pub end: usize,
+    /// The analysis of this link.
+    pub report: Report,
+}
+
+/// The analysis of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TextReport {
+    /// The score of the riskiest link, or 0 if there are no links. The words
+    /// around the links are not judged.
+    pub score: u8,
+    /// Overall result, derived from the score.
+    pub verdict: Verdict,
+    /// Every link found, in the order of the message.
+    pub links: Vec<FoundLink>,
+}
+
+impl TextReport {
+    pub(crate) fn new(links: Vec<FoundLink>) -> Self {
+        let score = links.iter().map(|l| l.report.score).max().unwrap_or(0);
+        Self {
+            score,
+            verdict: Verdict::from_score(score),
+            links,
+        }
     }
 }
 

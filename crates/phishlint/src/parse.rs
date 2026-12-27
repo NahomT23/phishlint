@@ -138,7 +138,7 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
 }
 
 /// Characters that chat apps and documents add around a link without showing them.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     c.is_whitespace()
         || c.is_control()
         || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
