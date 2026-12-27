@@ -41,7 +41,7 @@ fn unlikely_letters(label: &str) -> bool {
         return false;
     }
     let (mut before, mut total, mut pairs) = (0, 0, 0);
-    for byte in label.bytes().chain([b' ']) {
+    for byte in label.bytes().chain(std::iter::once(b' ')) {
         let code = if byte.is_ascii_lowercase() {
             usize::from(byte - b'a') + 1
         } else {
