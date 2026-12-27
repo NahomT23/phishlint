@@ -1,7 +1,9 @@
 # phishlint
 
-Fast, offline phishing link analysis. Give it a link and get back a risk score,
-a verdict and the reasons in plain language.
+Fast, offline phishing detection. Give it a link or a whole message and get back
+a risk score, a verdict and the reasons in plain language.
+
+Try it: `npx phishlint "Your parcel is waiting: usps.com-track.top/pay"`
 
 ```sh
 npm install phishlint
@@ -19,7 +21,72 @@ for (const reason of report.reasons) console.log(reason.message);
 ```
 
 It never opens the link or contacts the site. In a browser the only download is
-its own WebAssembly file, about 480 KB with gzip, on the first call.
+its own WebAssembly file, about 325 KB with gzip, on the first call.
+
+## Messages
+
+`analyzeText` finds every link in a message and gives the score of the riskiest
+one. The words around the links are not judged.
+
+```js
+import { analyzeText } from "phishlint";
+
+const { verdict, links } = await analyzeText("Pay at usps.com-track.top/pay today");
+
+verdict; // "high_risk"
+links[0].text; // "usps.com-track.top/pay"
+links[0].start; // 7, the position in the message
+```
+
+There is no length limit, so limit untrusted text yourself.
+
+## Your own brands, trusted sites and blocklist
+
+Create an analyzer once and reuse it. Its methods return at once, without `await`.
+
+```js
+import { createAnalyzer } from "phishlint";
+
+const analyzer = await createAnalyzer({
+  brands: [{ name: "Acme Bank", domains: ["acmebank.example"] }],
+  trusted: ["partner.example"],
+  blocked: ["bad.example", "https://sites.google.com/view/bad-page"],
+});
+
+analyzer.analyze("https://acmebank-login.com").verdict; // "high_risk"
+analyzer.analyzeText("Log in at https://bad.example").verdict; // "high_risk"
+```
+
+List every domain a brand uses. If its name is also an everyday word, such as
+"Signal", add `commonWord: true` to avoid false alarms.
+
+## Link cards and buttons
+
+A report also has what you need to show a link safely:
+
+- `url`: the full address a browser would open. It is missing for links such as
+  `javascript:`, which you should not make clickable.
+- `domain`: the part of the address to show in bold.
+- `destination`: where a known redirect link, such as `google.com/url?q=...`, leads.
+- `reasons[0].brand`: the brand being imitated.
+
+If people see other text than the link, as with HTML links and Telegram text links,
+pass it along. Text that shows one website but opens another is flagged.
+
+```js
+await analyze("https://evil.example", { text: "www.paypal.com" }); // "misleading_text"
+```
+
+## Command line
+
+```sh
+npx phishlint https://paypa1.com
+npx phishlint --json "a message with links"
+some-command | npx phishlint
+```
+
+The exit code is 0 for no warning signs, 1 for something suspicious and 2 if there
+was nothing to check.
 
 ## Verdicts
 
@@ -48,12 +115,14 @@ try {
 ## Where it works
 
 - Node 20 or newer, as an ES module.
-- Next.js, in server and client components, with no extra settings. The Edge
-  runtime is not supported.
+- Next.js, in server components, client components and the Edge runtime, with no
+  extra settings.
 - Browsers, through a bundler or directly with `<script type="module">`. If your
   site sets a Content Security Policy, allow `'wasm-unsafe-eval'`.
 
 TypeScript types are included. Accuracy figures, the list of checks and the Rust
 version are in the [main repository](https://github.com/NahomT23/phishlint).
 
-Licensed under MIT or Apache-2.0, at your choice.
+Licensed under MIT or Apache-2.0, at your choice. Domain endings come from the
+[Public Suffix List](https://publicsuffix.org), under the
+[Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
