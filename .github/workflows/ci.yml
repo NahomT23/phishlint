@@ -43,6 +43,28 @@ jobs:
       # Debug builds contain a function too large for the WebAssembly tools.
       - run: wasm-pack test --node --release crates/phishlint-wasm
 
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup target add wasm32-unknown-unknown
+      # The tool must have the same version as the library in Cargo.lock.
+      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')"
+      - run: npm ci
+        working-directory: npm
+      - run: npm pack
+        working-directory: npm
+      - run: npm test
+        working-directory: npm
+      # Runs in the Chrome and Firefox that come with the runner.
+      - run: npm run test:browser
+        working-directory: npm
+        env:
+          BROWSERS: chrome=/usr/bin/google-chrome,firefox=/usr/bin/firefox
+
   dependencies:
     runs-on: ubuntu-latest
     steps:

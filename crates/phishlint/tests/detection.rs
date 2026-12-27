@@ -6,6 +6,8 @@ fn report(link: &str) -> Report {
     analyze(link).unwrap_or_else(|e| panic!("{link}: {e}"))
 }
 
+// One table of examples is easier to read than several short tests.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn flags_phishing_links_for_the_right_reason() {
     use Check::*;
@@ -60,6 +62,53 @@ fn flags_phishing_links_for_the_right_reason() {
         ),
         ("https://paypal.com@evil.example", UserInfo, Verdict::HighRisk),
         ("https://user@example.com", UserInfo, Verdict::Suspicious),
+        ("https://mybank%2ecom@evil.example", UserInfo, Verdict::HighRisk),
+        ("http:3405803785/", ObfuscatedIp, Verdict::HighRisk),
+        ("javascript:1/alert(1)", DangerousScheme, Verdict::HighRisk),
+        ("\u{feff}https://paypa1.com", BrandLookalike, Verdict::HighRisk),
+        ("hxxps[://]paypa1[.]com", BrandLookalike, Verdict::HighRisk),
+        (
+            "https://\u{43c}y\u{448}\u{43e}\u{43f}.p\u{430}ypal.evil.net",
+            Homoglyph,
+            Verdict::HighRisk,
+        ),
+        (
+            "https://paypal.com\u{30ce}login.evil.net",
+            MixedScripts,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://pay\u{ad}pal.b\u{fc}cher.com",
+            Encoding,
+            Verdict::HighRisk,
+        ),
+        // "PayPal official" and "Amazon Japan login"
+        (
+            "https://paypal\u{516c}\u{5f0f}.com",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://amazon\u{65e5}\u{672c}-login.net",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        ("https://okta.acme-login.com", BrandMisplaced, Verdict::Suspicious),
+        (
+            "https://gitlab.something.pages.dev",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://example.com/?a=https://example.com&u=https://evil.net",
+            EmbeddedUrl,
+            Verdict::NoSignals,
+        ),
+        (
+            "https://example.com/?u=//evil.net",
+            EmbeddedUrl,
+            Verdict::NoSignals,
+        ),
         ("http://203.0.113.9/login", IpHost, Verdict::Suspicious),
         ("http://[2001:db8::1]/", IpHost, Verdict::Suspicious),
         ("http://3405803785/", ObfuscatedIp, Verdict::HighRisk),
@@ -125,6 +174,19 @@ fn leaves_ordinary_links_alone() {
         "https://example.com/search?q=100%25+cotton",
         "http://localhost:3000",
         "http://192.168.1.1",
+        "http://169.254.1.1/",
+        "http://[fd00::1]/",
+        "http://[fe80::1]/",
+        "http://[::ffff:127.0.0.1]/",
+        "https://tokyo\u{6771}\u{4eac}.jp",
+        "https://qq\u{97f3}\u{4e50}.com",
+        "https://kbs\u{bc29}\u{c1a1}.kr",
+        "https://trust.com",
+        "https://www.revolution.com",
+        "https://helpwise.io",
+        "https://zoominfo.com",
+        "https://gitlab.gnome.org",
+        "https://pagseguro.uol.com.br",
         "https://docs.rs/url/latest/url/",
         "https://example.com/login?next=https%3A%2F%2Fwww.example.com%2Fhome",
     ] {
@@ -140,6 +202,104 @@ fn shared_hosting_is_never_treated_as_the_brand() {
         Verdict::HighRisk
     );
     assert!(report("https://anything.github.io").has(Check::SharedHosting));
+}
+
+#[test]
+fn looks_inside_known_redirects() {
+    let nested = |link: &str| {
+        let link: String = url::form_urlencoded::byte_serialize(link.as_bytes()).collect();
+        format!("https://www.google.com/url?q={link}")
+    };
+    for link in [
+        "https://google.com/url?q=https://paypa1.com",
+        "https://www.google.co.uk/url?sa=t&url=https%3A%2F%2Fpaypa1.com%2F",
+        "https://www.google.com/url?q=paypa1.com",
+        "https://www.google.com/amp/s/paypa1.com/login",
+        "https://www.youtube.com/redirect?q=https%3A%2F%2Fpaypa1.com",
+        "https://l.facebook.com/l.php?u=https%3A%2F%2Fpaypa1.com",
+        "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fpaypa1.com",
+        &nested("https://google.com/url?q=https://paypa1.com"),
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::BrandLookalike), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::HighRisk, "{link}: {r:?}");
+    }
+    for link in [
+        "https://www.google.com/url?q=https://www.nytimes.com/section/world&sa=D",
+        "https://www.google.com/url?q=https://accounts.google.com/",
+        "https://www.google.de/url?q=https://something.pages.dev",
+        "https://www.google.com/search?q=paypa1.com",
+        "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.paypal.com%2Fsignin",
+        "https://www.google.com/url?q=",
+        "https://www.google.com/url?q=not+a+link.",
+    ] {
+        let r = report(link);
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+    // Deep nesting stops instead of looping.
+    let deep = (0..6).fold("https://paypa1.com".to_owned(), |link, _| nested(&link));
+    assert!(!report(&deep).has(Check::BrandLookalike));
+}
+
+#[test]
+fn spots_brands_on_trusted_hosts_where_anyone_can_publish() {
+    for link in [
+        "https://sites.google.com/view/paypal-login",
+        "https://sites.google.com/view/PayPal_Login/home",
+        "https://sites.google.com/view/my-page/paypa1",
+        "https://storage.googleapis.com/paypal-login/index.html",
+        "https://s3.us-east-1.amazonaws.com/netflix-billing/a.html",
+        "https://telegra.ph/PayPal-login-12-01",
+        "https://paypal-login.sharepoint.com",
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::BrandMisplaced), "{link}: {r:?}");
+        assert!(r.verdict >= Verdict::Suspicious, "{link}: {r:?}");
+    }
+    for link in [
+        "https://sites.google.com/view/our-school-garden/home",
+        "https://sites.google.com/view/google-classroom-login",
+        "https://sites.google.com/view/why-paypal-grew",
+        "https://sites.google.com/view/amazon-river-study",
+        "https://docs.google.com/document/d/1a2b3c/edit",
+        "https://telegra.ph/How-Netflix-started-05-12",
+        "https://contoso.sharepoint.com/sites/paypal",
+        "https://contoso.atlassian.net/wiki/spaces/paypal-login",
+    ] {
+        let r = report(link);
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+}
+
+#[test]
+fn notes_a_brand_on_a_country_ending_without_changing_the_verdict() {
+    for link in [
+        "https://paypal.io",
+        "https://netflix.co",
+        "https://google.de",
+        "https://www.amazon.co.uk",
+        // 25 points from other checks: one more real point would be Suspicious.
+        "https://www.google.de/search?u=//example.net&q=%6c%6f%67",
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::UnconfirmedBrand), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::NoSignals, "{link}: {r:?}");
+    }
+    for link in [
+        "https://paypal.co",
+        "https://www.paypal.co/signin",
+        "https://wise.io",
+    ] {
+        assert_eq!(report(link).score, 0, "{link}");
+    }
+}
+
+#[test]
+fn reasons_only_say_what_is_true() {
+    let r = report("http://203.0.113.9/login?next=http://203.0.113.9/home");
+    assert!(!r.has(Check::EmbeddedUrl), "{r:?}");
+    let r = report("https://paypal24.com");
+    assert!(r.reasons[0].message.contains("a number"), "{r:?}");
 }
 
 #[test]

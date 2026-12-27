@@ -173,7 +173,53 @@ pub(crate) static STRONG_LURES: &[&str] = &[
 ];
 
 /// Ordinary names that would otherwise look like a misspelled or extended brand.
-pub(crate) static ORDINARY: &[&str] = &["connectwise", "finance", "haystack", "klara", "minted", "switch"];
+pub(crate) static ORDINARY: &[&str] = &[
+    "connectwise",
+    "discard",
+    "finance",
+    "goggle",
+    "haystack",
+    "inmost",
+    "interest",
+    "klara",
+    "minted",
+    "papal",
+    "paypay",
+    "phoneme",
+    "postal",
+    "revolt",
+    "schwa",
+    "shoppe",
+    "shrill",
+    "skill",
+    "switch",
+    "tinted",
+    "titter",
+    "tremor",
+    "trevor",
+    "trust",
+    "twister",
+    "vined",
+    "witch",
+    "zoominfo",
+];
+
+/// Ordinary words with a brand name inside them, such as Revolut in `revolution`.
+pub(crate) static WORDS_WITH_BRANDS: &[&str] = &[
+    "altruist",
+    "amazonas",
+    "amazonia",
+    "amazonite",
+    "discordan",
+    "misanthropic",
+    "philanthropic",
+    "revolution",
+    "twitching",
+    "twitchy",
+];
+
+/// Tools that organisations run under their own domain, as in `gitlab.gnome.org`.
+pub(crate) static SELF_HOSTED: &[&str] = &["bitbucket", "github", "gitlab", "okta", "sharepoint"];
 
 pub(crate) fn contains(list: &[&str], item: &str) -> bool {
     list.binary_search(&item).is_ok()
@@ -185,7 +231,15 @@ mod tests {
 
     #[test]
     fn lists_are_sorted_and_unique() {
-        for list in [RISKY_TLDS, SHORTENERS, LURE_WORDS, STRONG_LURES, ORDINARY] {
+        for list in [
+            RISKY_TLDS,
+            SHORTENERS,
+            LURE_WORDS,
+            STRONG_LURES,
+            ORDINARY,
+            WORDS_WITH_BRANDS,
+            SELF_HOSTED,
+        ] {
             for pair in list.windows(2) {
                 assert!(pair[0] < pair[1], "{} must come before {}", pair[1], pair[0]);
             }

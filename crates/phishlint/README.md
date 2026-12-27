@@ -17,10 +17,15 @@ It never opens the link or contacts any server, so nothing leaves the device.
 
 ## Install
 
-Not on crates.io yet. Until then, add it from GitHub:
+```sh
+cargo add phishlint
+```
+
+For JavaScript and TypeScript, in Node, Next.js or a browser, see the
+[npm package](https://github.com/NahomT23/phishlint/tree/main/npm):
 
 ```sh
-cargo add phishlint --git https://github.com/NahomT23/phishlint
+npm install phishlint
 ```
 
 ## What it checks
@@ -28,6 +33,8 @@ cargo add phishlint --git https://github.com/NahomT23/phishlint
 | Check | Example |
 |---|---|
 | Brand on a domain it does not own | `paypal.com.secure-login.xyz`, `usps.com-track.top` |
+| Brand on a country ending, as a note that never changes the verdict | `paypal.io` |
+| Brand and lure word on hosting open to anyone | `sites.google.com/view/paypal-login` |
 | Lookalike spelling | `paypa1.com`, `rnicrosoft.com` |
 | Letters from other alphabets | Cyrillic `а` in `pаypal.com` |
 | Decoy text before an `@` | `paypal.com@evil.example` |
@@ -37,6 +44,7 @@ cargo add phishlint --git https://github.com/NahomT23/phishlint
 | Risky endings, shorteners, shared hosting | `.top`, `bit.ly`, `pages.dev` |
 | Random names, lure words, many subdomains or hyphens | `4wpv-l5h-93tr.pages.dev` |
 | Unusual ports and second addresses | `?next=https://other.example` |
+| Where known redirect links lead | `google.com/url?q=https://paypa1.com` |
 
 It knows about 240 brand names from around the world. Links are read the way a
 browser reads them. A missing `https://` is fine, and so are "defanged" links
@@ -54,7 +62,7 @@ The score comes from rules. It is not a probability.
 
 ## Accuracy
 
-Measured on 22 December 2026, on links held back while the rules were tuned.
+Measured on 26 December 2026, on links held back while the rules were tuned.
 "Flagged" means `Suspicious` or `HighRisk`.
 
 | List | Links | Flagged | `HighRisk` |
@@ -80,10 +88,10 @@ Every check runs on every link. Typical times on one core of an Apple silicon Ma
 
 | Link | Time |
 |---|---|
-| Real brand site | 0.8 µs |
-| Lookalike domain | 3.7 µs |
-| Ordinary link | 5.3 µs |
-| Fake brand subdomain | 9.9 µs |
+| Real brand site | 1.0 µs |
+| Lookalike domain | 4.3 µs |
+| Ordinary link | 5.9 µs |
+| Fake brand subdomain | 10.2 µs |
 
 Run `cargo bench` to measure it on your machine.
 

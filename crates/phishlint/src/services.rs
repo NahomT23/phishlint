@@ -1,0 +1,92 @@
+//! Well-known sites that send people on to another address, or that let anyone
+//! publish under the company's own domain. The host alone looks trustworthy, so
+//! the interesting part of the link is elsewhere.
+
+use url::Url;
+
+use crate::{
+    lists::STRONG_LURES,
+    matching::{self, Kind},
+    parse::Name,
+};
+
+/// Company domains where each customer gets a subdomain of their choice.
+const RENTED_SUBDOMAINS: [&str; 3] = ["atlassian.net", "force.com", "sharepoint.com"];
+/// Real page names are short; this keeps very long links fast.
+const MAX_PARTS: usize = 8;
+const MAX_PART_LEN: usize = 100;
+
+/// Where a known redirect link leads, such as `https://google.com/url?q=...`.
+pub(crate) fn redirect_target(name: &Name, url: &Url) -> Option<String> {
+    let path = url.path();
+    let google = is_google_search(name);
+    if google && let Some(page) = path.strip_prefix("/amp/s/") {
+        return Some(format!("https://{page}"));
+    }
+    let keys: &[&str] = match (name.ascii.as_str(), path) {
+        (_, "/url") if google => &["q", "url"],
+        ("youtube.com" | "www.youtube.com" | "m.youtube.com", "/redirect") => &["q"],
+        ("l.facebook.com" | "lm.facebook.com" | "www.facebook.com", "/l.php") | ("l.instagram.com", _) => {
+            &["u"]
+        }
+        ("www.linkedin.com", "/redir/redirect" | "/safety/go")
+        | ("slack-redir.net", "/link")
+        | ("out.reddit.com", _) => &["url"],
+        ("steamcommunity.com", "/linkfilter/") => &["url", "u"],
+        ("duckduckgo.com", "/l/") => &["uddg"],
+        ("vk.com" | "m.vk.com", "/away.php") => &["to"],
+        // Microsoft wraps links in Outlook mail like this.
+        (host, _) if host.ends_with(".safelinks.protection.outlook.com") => &["url"],
+        _ => return None,
+    };
+    keys.iter().find_map(|key| {
+        url.query_pairs()
+            .find(|(k, v)| k == key && (v.contains('.') || v.contains("//")))
+            .map(|(_, v)| v.into_owned())
+    })
+}
+
+/// `google.com` and country sites such as `google.de` and `google.co.uk`.
+fn is_google_search(name: &Name) -> bool {
+    let country = name.suffix().rsplit('.').next().is_some_and(|s| s.len() == 2);
+    name.label() == "google"
+        && matches!(name.subdomain(), "" | "www")
+        && !name.shared_hosting
+        && (country || name.suffix() == "com")
+}
+
+/// A brand that somebody other than its owner is using on a trusted host, as in
+/// `sites.google.com/view/paypal-login`.
+///
+/// Many honest pages mention a brand, so this needs a misspelled brand, or a
+/// brand next to a word such as "login".
+pub(crate) fn imitated_brand(name: &Name, url: &Url) -> Option<&'static str> {
+    if RENTED_SUBDOMAINS.contains(&name.domain()) {
+        return find_imitation(name.subdomain().split('.'), name);
+    }
+    publishes_by_path(&name.ascii)
+        .then(|| find_imitation(url.path().split('/').filter(|p| !p.is_empty()), name))
+        .flatten()
+}
+
+/// Hosts where the path, not the host, says who published the page.
+fn publishes_by_path(host: &str) -> bool {
+    matches!(host, "sites.google.com" | "storage.googleapis.com" | "telegra.ph")
+        || (host.starts_with("s3.") || host.starts_with("s3-")) && host.ends_with(".amazonaws.com")
+}
+
+fn find_imitation<'a>(parts: impl Iterator<Item = &'a str>, name: &Name) -> Option<&'static str> {
+    parts.take(MAX_PARTS).find_map(|part| {
+        let part = &part[..part.len().min(MAX_PART_LEN)];
+        let part = part.to_ascii_lowercase().replace(['_', '.', '+'], "-");
+        let (brand, kind) = matching::find(&part)?;
+        let imitates = match kind {
+            Kind::Swapped => true,
+            Kind::WithLure => STRONG_LURES.iter().any(|w| part.contains(w)),
+            _ => false,
+        };
+        // A page about Google on Google's own service proves nothing.
+        let own_service = brand.domains.contains(&name.domain());
+        (imitates && !own_service).then_some(brand.name)
+    })
+}

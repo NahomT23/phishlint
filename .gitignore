@@ -4,3 +4,7 @@ target/
 /eval-data
 /crates/phishlint-wasm/pkg
 .DS_Store
+node_modules
+/npm/wasm
+/npm/LICENSE-*
+/npm/*.tgz

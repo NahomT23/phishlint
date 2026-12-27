@@ -63,6 +63,9 @@ macro_rules! checks {
 checks! {
     /// A brand name appears on a domain the brand does not own.
     BrandMisplaced => "brand_misplaced",
+    /// A brand name is on a country ending, such as `paypal.io`. It may be the
+    /// brand's own country site, so this alone never changes the verdict.
+    UnconfirmedBrand => "unconfirmed_brand",
     /// The domain is a misspelling of a brand, such as `paypa1.com`.
     BrandLookalike => "brand_lookalike",
     /// Letters from other alphabets imitate a brand.
@@ -93,7 +96,7 @@ checks! {
     RandomName => "random_name",
     /// The page is on a service where anyone can publish.
     SharedHosting => "shared_hosting",
-    /// The link carries another site's address, so it may redirect.
+    /// The link carries another site's address, or is known to redirect there.
     EmbeddedUrl => "embedded_url",
     /// The link uses an unusual port.
     UnusualPort => "unusual_port",
@@ -130,19 +133,28 @@ pub struct Report {
     pub verdict: Verdict,
     /// Warning signs, strongest first.
     pub reasons: Vec<Reason>,
-    /// The host a browser would really connect to, in ASCII form.
+    /// The host a browser would really connect to first, in ASCII form. For a
+    /// redirect link such as `google.com/url?q=...` this is still `google.com`.
     pub host: Option<String>,
     /// The part of the host somebody registered, such as `secure-login.xyz`.
     pub domain: Option<String>,
 }
 
+fn score(reasons: &[Reason]) -> u8 {
+    reasons
+        .iter()
+        .fold(0u8, |sum, r| sum.saturating_add(r.weight))
+        .min(100)
+}
+
+pub(crate) fn verdict(reasons: &[Reason]) -> Verdict {
+    Verdict::from_score(score(reasons))
+}
+
 impl Report {
     pub(crate) fn new(mut reasons: Vec<Reason>, host: Option<String>, domain: Option<String>) -> Self {
         reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
-        let score = reasons
-            .iter()
-            .fold(0u8, |sum, r| sum.saturating_add(r.weight))
-            .min(100);
+        let score = score(&reasons);
         Self {
             score,
             verdict: Verdict::from_score(score),
