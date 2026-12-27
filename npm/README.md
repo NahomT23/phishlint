@@ -21,12 +21,13 @@ for (const reason of report.reasons) console.log(reason.message);
 ```
 
 It never opens the link or contacts the site. In a browser the only download is
-its own WebAssembly file, about 325 KB with gzip, on the first call.
+its own WebAssembly file, about 332 KB with gzip, on the first call.
 
 ## Messages
 
 `analyzeText` finds every link in a message and gives the score of the riskiest
-one. The words around the links are not judged.
+one. The words around the links are not judged. Badly written and split links, such
+as `https//example.com` and `example .com`, are found too and count as suspicious.
 
 ```js
 import { analyzeText } from "phishlint";

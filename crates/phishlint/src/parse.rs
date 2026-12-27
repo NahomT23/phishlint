@@ -6,6 +6,7 @@ use url::{Host, Url};
 
 use crate::{
     AnalyzeError,
+    matching::one_edit_apart,
     suffix::{self, Kind},
 };
 
@@ -27,6 +28,8 @@ pub(crate) struct WebLink {
     /// The host exactly as written, before a browser tidies it.
     pub raw_host: String,
     pub host: HostInfo,
+    /// What is wrong with the way the link is written, in plain language.
+    pub mistake: Option<String>,
 }
 
 pub(crate) enum HostInfo {
@@ -114,7 +117,15 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
     if text.contains(['\t', '\n', '\r']) {
         text = Cow::Owned(text.replace(['\t', '\n', '\r'], ""));
     }
-    let text = refang(&text);
+    let refanged = refang(&text);
+    let mut mistake = (refanged != text).then(|| {
+        "Written in a disabled form, such as \"hxxp\" or \"[.]\", so it does not look like a link".to_owned()
+    });
+    let mut text = refanged;
+    if let Some((len, start)) = wrong_start(&text) {
+        mistake = Some(format!("Starts with \"{}\" instead of \"{start}\"", &text[..len]));
+        text = Cow::Owned(format!("{start}{}", &text[len..]));
+    }
 
     let text = match scheme(&text) {
         Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => text,
@@ -141,7 +152,12 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
         }
     };
     let raw_host = raw_host(&text).to_owned();
-    Ok(Link::Web(Box::new(WebLink { url, raw_host, host })))
+    Ok(Link::Web(Box::new(WebLink {
+        url,
+        raw_host,
+        host,
+        mistake,
+    })))
 }
 
 /// Characters that chat apps and documents add around a link without showing them.
@@ -175,6 +191,39 @@ fn refang(text: &str) -> Cow<'_, str> {
         }
     }
     out
+}
+
+/// Recognises a badly written `https://`, such as `htp://` or `https//`. Returns
+/// its length and what it should have been.
+pub(crate) fn wrong_start(text: &str) -> Option<(usize, &'static str)> {
+    let word_len = text.bytes().take(8).take_while(u8::is_ascii_alphabetic).count();
+    let word = text[..word_len].to_ascii_lowercase();
+    let mark = text[word_len..]
+        .bytes()
+        .take_while(|b| b":;/\\".contains(b))
+        .count();
+    let (mark, rest) = text[word_len..].split_at(mark);
+    let correct = word == "http" || word == "https";
+    let slashes = mark.bytes().filter(|b| matches!(b, b'/' | b'\\')).count();
+    if (correct && mark == "://") || !(correct || is_almost_http(&word)) {
+        return None;
+    }
+    // `https:example.com` is clear. Without a colon this could be a path, such as
+    // `http/2`, so what follows must look like a website name.
+    let clear = correct && mark.starts_with(':');
+    let host = rest.split(['/', '\\', '?', '#', ':']).next().unwrap_or_default();
+    let named = host
+        .rsplit_once('.')
+        .is_some_and(|(name, end)| !name.is_empty() && end.contains(char::is_alphabetic));
+    if rest.is_empty() || !(clear || (named && (correct || slashes >= 2) && slashes > 0)) {
+        return None;
+    }
+    let start = if word.contains('s') { "https://" } else { "http://" };
+    Some((word_len + mark.len(), start))
+}
+
+fn is_almost_http(word: &str) -> bool {
+    one_edit_apart(word, "http") || one_edit_apart(word, "https")
 }
 
 /// The scheme, unless the "scheme" is really a host, as in `example.com:8080`.

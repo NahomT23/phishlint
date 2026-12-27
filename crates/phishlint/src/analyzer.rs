@@ -187,7 +187,9 @@ impl Analyzer {
         let links = text::find_links(text).into_iter().filter_map(|found| {
             let link = &text[found.range.clone()];
             let label = found.label.map(|l| &text[l]);
-            let report = if link.len() > MAX_LINK_LEN {
+            let report = if let Some(joined) = &found.joined {
+                self.check_split(joined, found.loose)?
+            } else if link.len() > MAX_LINK_LEN {
                 self.check_long(link)
             } else {
                 self.check(link, label).ok()?
@@ -200,6 +202,21 @@ impl Analyzer {
             })
         });
         TextReport::new(links.collect())
+    }
+
+    /// Checks a link that was split up in the message, as in `example .com`.
+    fn check_split(&self, joined: &str, loose: bool) -> Option<Report> {
+        let mut report = self.check(joined, None).ok()?;
+        if loose && report.verdict == Verdict::NoSignals {
+            return None;
+        }
+        report.add(Reason {
+            check: Check::Malformed,
+            weight: 30,
+            message: format!("Split up so it does not look like a link; put together it is {joined}"),
+            brand: None,
+        });
+        Some(report)
     }
 
     /// Padding a link must not be a way to avoid being checked.
@@ -230,6 +247,7 @@ impl Analyzer {
             Link::Web(link) => link,
         };
         let mut findings = checks::run(&link, &self.rules, 0);
+        checks::malformed(&link, &self.rules, &mut findings);
         if let Some(shown) = visible_text.and_then(text::shown_link) {
             checks::visible_text(&link, &shown, &self.rules, &mut findings);
         }

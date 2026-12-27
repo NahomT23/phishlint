@@ -374,6 +374,63 @@ fn gives_what_a_link_card_needs() {
 }
 
 #[test]
+fn flags_badly_written_links_whatever_the_name() {
+    for (link, host) in [
+        ("htp://smallshop.com", "smallshop.com"),
+        ("ttps://smallshop.com/a", "smallshop.com"),
+        ("htttps://smallshop.com", "smallshop.com"),
+        ("https//smallshop.com", "smallshop.com"),
+        ("https/smallshop.com", "smallshop.com"),
+        ("https:/smallshop.com", "smallshop.com"),
+        ("https:smallshop.com", "smallshop.com"),
+        ("https:///smallshop.com", "smallshop.com"),
+        ("https::/smallshop.com", "smallshop.com"),
+        ("https;//smallshop.com", "smallshop.com"),
+        ("https:\\\\smallshop.com", "smallshop.com"),
+        ("hxxps://smallshop[.]com", "smallshop.com"),
+        ("https://smallshop..com", "smallshop..com"),
+        ("https://smallshop,com", "smallshop,com"),
+        ("https://smallshop.c0m", "smallshop.c0m"),
+        ("smallshop.con", "smallshop.con"),
+        ("https://-smallshop.com", "-smallshop.com"),
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::Malformed), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::Suspicious, "{link}: {r:?}");
+        assert_eq!(r.host.as_deref(), Some(host), "{link}");
+    }
+    let r = report("https://www.smallshop.com.other.net");
+    assert!(
+        r.has(Check::DisguisedHost) && r.verdict == Verdict::Suspicious,
+        "{r:?}"
+    );
+    // Other warning signs still count.
+    assert_eq!(report("https//paypa1.com").verdict, Verdict::HighRisk);
+
+    for link in [
+        "smallshop.com",
+        "//smallshop.com",
+        "HTTPS://smallshop.com",
+        "http://smallshop.com:8080/a//b",
+        "https://httpbin.org",
+        "http.cat/404",
+        "https://www.google.com.hk",
+        "https://shop.example.com.et",
+        "https://com.example.org",
+        "http://printer.local",
+        "http://intranet/",
+        "https://my_page.example.com",
+        "https://xn--e1afmkfd.xn--p1ai",
+    ] {
+        let r = report(link);
+        assert!(
+            !r.has(Check::Malformed) && !r.has(Check::DisguisedHost),
+            "{link}: {r:?}"
+        );
+    }
+}
+
+#[test]
 fn explains_errors() {
     assert_eq!(analyze(""), Err(AnalyzeError::Empty));
     assert_eq!(analyze("mailto:a@b.com"), Err(AnalyzeError::UnsupportedScheme));

@@ -69,6 +69,8 @@ let report = analyzer.analyze_with_text("https://evil.example", "www.paypal.com"
 | Letters from other alphabets | Cyrillic `а` in `pаypal.com` |
 | Decoy text before an `@` | `paypal.com@evil.example` |
 | IP addresses, including disguised ones | `http://3405803785/` |
+| Badly written links, whatever the name | `https//example.com`, `example.c0m`, `example .com` |
+| Another website's name in front | `example.com.other.net` |
 | Encoded website names | `ex%61mple.com` |
 | Links that run code | `javascript:`, `data:` |
 | Risky endings, shorteners, shared hosting | `.top`, `bit.ly`, `pages.dev` |
@@ -77,8 +79,8 @@ let report = analyzer.analyze_with_text("https://evil.example", "www.paypal.com"
 | Where known redirect links lead | `google.com/url?q=https://paypa1.com` |
 
 It knows about 250 brand names from around the world. Links are read the way a
-browser reads them. A missing `https://` is fine, and so are "defanged" links
-such as `hxxp://example[.]com`.
+browser reads them. A missing `https://` is fine. "Defanged" links such as
+`hxxp://example[.]com` are understood, but count as badly written.
 
 ## Verdicts
 

@@ -76,6 +76,11 @@ checks! {
     MixedScripts => "mixed_scripts",
     /// Text before an `@` hides the real host.
     UserInfo => "user_info",
+    /// The link is written incorrectly, such as `https//example.com` or an ending
+    /// that does not exist. It may be a typing mistake.
+    Malformed => "malformed",
+    /// The host starts with another website's name, as in `example.com.other.net`.
+    DisguisedHost => "disguised_host",
     /// The host is an IP address rather than a name.
     IpHost => "ip_host",
     /// The host is an IP address written in a disguised form.

@@ -9,7 +9,7 @@ use crate::{
     Check, Reason, Verdict,
     analyzer::{Rules, host},
     brands::Brand,
-    lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
+    lists::{self, PRIVATE_ENDINGS, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::Kind,
     parse::{self, HostInfo, Link, Name, WebLink},
     random, report, services,
@@ -136,6 +136,64 @@ fn same_owner(a: &WebLink, b: &WebLink, rules: &Rules) -> bool {
     matches!((owner(a, rules), owner(b, rules)), (Some(a), Some(b)) if a.name == b.name)
 }
 
+/// Reports a link that is written incorrectly, whatever name is in it.
+pub(crate) fn malformed(link: &WebLink, rules: &Rules, out: &mut Findings) {
+    let in_host = || match &link.host {
+        HostInfo::Name(name) if !rules.is_trusted(&name.ascii) && !is_official(name, rules) => {
+            wrong_name(name)
+        }
+        _ => None,
+    };
+    if let Some(message) = link.mistake.clone().or_else(in_host) {
+        // Honest people make typing mistakes too, so this alone is not high risk.
+        out.add(Check::Malformed, 30, message);
+    }
+}
+
+fn wrong_name(name: &Name) -> Option<String> {
+    let host = &name.ascii;
+    if host.contains("..") || host.starts_with('.') {
+        return Some(format!("The website name, {host}, has dots in the wrong place"));
+    }
+    if let Some(c) = host
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || "-._".contains(*c)))
+    {
+        return Some(format!(
+            "The website name, {host}, contains \"{c}\", which no website name can"
+        ));
+    }
+    if host.split('.').any(|l| l.starts_with('-') || l.ends_with('-')) {
+        return Some(format!(
+            "The website name, {host}, has a hyphen in the wrong place"
+        ));
+    }
+    let ending = last_label(host);
+    // One word alone, such as `localhost`, can be a device on your own network.
+    let private = !host.contains('.') || lists::contains(PRIVATE_ENDINGS, ending);
+    (!name.known_suffix && !private).then(|| {
+        format!(
+            "Ends in .{}, which is not a known website ending",
+            last_label(&name.unicode)
+        )
+    })
+}
+
+/// Another website's name in front of the real one, as in `example.com.other.net`.
+fn disguised_host(name: &Name, out: &mut Findings) {
+    let sub = name.subdomain().strip_prefix("www.").unwrap_or(name.subdomain());
+    let labels: Vec<&str> = sub.split('.').collect();
+    let ending = |l: &&str| matches!(*l, "com" | "net" | "org" | "gov" | "edu");
+    if let Some(end) = labels.iter().skip(1).position(ending) {
+        let shown = labels[..=end + 1].join(".");
+        out.add(
+            Check::DisguisedHost,
+            30,
+            format!("Starts with {shown}, but the real domain is {}", name.domain()),
+        );
+    }
+}
+
 /// Whether a listed brand owns this host.
 fn is_official(name: &Name, rules: &Rules) -> bool {
     if rules.brands.official(name.domain()).is_some() {
@@ -191,6 +249,9 @@ fn brands(name: &Name, rules: &Rules, out: &mut Findings) {
 
     if !name.subdomain().is_empty() {
         subdomain_brand(name, rules, out);
+        if !out.0.iter().any(|r| r.check == Check::BrandMisplaced) {
+            disguised_host(name, out);
+        }
     }
 
     if name.ascii.contains("xn--") {
