@@ -23,6 +23,11 @@ fn bench(c: &mut Criterion) {
         group.bench_function(name, |b| b.iter(|| phishlint::analyze(black_box(link))));
     }
     group.finish();
+    let message = "Hi! Your parcel could not be delivered. Please confirm your address within 24 hours at \
+                   usps.com-track.top/pay or call us. More at https://www.example.com/help. Thank you!";
+    c.bench_function("message", |b| {
+        b.iter(|| phishlint::analyze_text(black_box(message)));
+    });
 }
 
 criterion_group!(benches, bench);

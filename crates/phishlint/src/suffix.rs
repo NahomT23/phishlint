@@ -3,12 +3,12 @@
 //!
 //! The list is kept as text, which makes the WebAssembly file much smaller than
 //! compiled code would. `suffixes.txt` has one rule per line, sorted by label
-//! from the right. A `+` marks companies that host other people's pages.
-//! `examples/suffixes.rs` creates it.
+//! from the right because that compresses well. A `+` marks companies that host
+//! other people's pages. `examples/suffixes.rs` creates it.
 
-use std::cmp::Ordering;
+use std::{collections::HashMap, sync::LazyLock};
 
-static RULES: &str = include_str!("suffixes.txt");
+static LIST: &str = include_str!("suffixes.txt");
 /// No rule has more labels than this.
 const MAX_LABELS: usize = 7;
 
@@ -22,92 +22,56 @@ pub(crate) enum Kind {
     Unknown,
 }
 
-/// Length in bytes of the ending of a lowercase ASCII host, and what it is.
-pub(crate) fn find(host: &str) -> (usize, Kind) {
-    let dots: Vec<usize> = host
-        .rmatch_indices('.')
-        .map(|(i, _)| i)
-        .take(MAX_LABELS)
-        .collect();
-    let starts = dots
-        .iter()
-        .map(|i| i + 1)
-        .chain((dots.len() < MAX_LABELS).then_some(0));
-    let starts: Vec<usize> = starts.collect();
-    // The longest rule wins, except that `!www.ck` overrules `*.ck`.
-    for &start in starts.iter().rev() {
-        let name = &host[start..];
-        let parent = name.split_once('.').map_or("", |(_, parent)| parent);
-        if let Some(kind) = rule("!", name) {
-            return (parent.len(), kind);
-        }
-        let kind = rule("", name).or_else(|| {
-            if parent.is_empty() {
-                None
-            } else {
-                rule("*.", parent)
-            }
-        });
-        if let Some(kind) = kind {
-            return (name.len(), kind);
-        }
-    }
-    let last = dots.first().map_or(host, |i| &host[i + 1..]);
-    (last.len(), Kind::Unknown)
+/// The rules for one name.
+#[derive(Default)]
+struct Rules {
+    /// `co.uk`
+    exact: Option<Kind>,
+    /// `*.ck`, which makes every name directly under `ck` an ending.
+    wildcard: Option<Kind>,
+    /// `!www.ck`, which is an ordinary name in spite of `*.ck`.
+    exception: Option<Kind>,
 }
 
-/// Looks up one line by binary search over the text.
-fn rule(mark: &str, name: &str) -> Option<Kind> {
-    let (mut low, mut high) = (0, RULES.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let bytes = RULES.as_bytes();
-        let start = bytes[..middle]
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map_or(0, |i| i + 1);
-        let end = bytes[middle..]
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(RULES.len(), |i| middle + i);
-        let line = &RULES[start..end];
-        let (text, kind) = match line.strip_suffix('+') {
-            Some(text) => (text, Kind::Hosting),
+/// Built on first use, which takes about a millisecond.
+static RULES: LazyLock<HashMap<&str, Rules>> = LazyLock::new(|| {
+    let mut rules = HashMap::<&str, Rules>::with_capacity(11_000);
+    for line in LIST.lines() {
+        let (rule, kind) = match line.strip_suffix('+') {
+            Some(rule) => (rule, Kind::Hosting),
             None => (line, Kind::Registry),
         };
-        match compare(text, mark, name) {
-            Ordering::Equal => return Some(kind),
-            Ordering::Less => low = end + 1,
-            Ordering::Greater => high = start,
-        }
-    }
-    None
-}
-
-/// Compares a line with `mark` + `name`, label by label from the right.
-fn compare(line: &str, mark: &str, name: &str) -> Ordering {
-    let mut wanted = name.rsplit('.').peekable();
-    let mut line = line.rsplit('.');
-    while let Some(label) = wanted.next() {
-        let Some(other) = line.next() else {
-            return Ordering::Less;
-        };
-        let last_with_mark = mark == "!" && wanted.peek().is_none();
-        let order = if last_with_mark {
-            other.bytes().cmp(mark.bytes().chain(label.bytes()))
+        if let Some(name) = rule.strip_prefix("*.") {
+            rules.entry(name).or_default().wildcard = Some(kind);
+        } else if let Some(name) = rule.strip_prefix('!') {
+            rules.entry(name).or_default().exception = Some(kind);
         } else {
-            other.cmp(label)
-        };
-        if order != Ordering::Equal {
-            return order;
+            rules.entry(rule).or_default().exact = Some(kind);
         }
     }
-    match (line.next(), mark) {
-        (None, "*.") => Ordering::Less,
-        (Some(other), "*.") => other.cmp("*"),
-        (None, _) => Ordering::Equal,
-        (Some(_), _) => Ordering::Greater,
+    rules
+});
+
+/// Length in bytes of the ending of a lowercase ASCII host, and what it is.
+pub(crate) fn find(host: &str) -> (usize, Kind) {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let mut found = (last.len(), Kind::Unknown);
+    let mut wildcard = None;
+    // From the shortest ending to the longest, because the longest rule wins.
+    let starts = host.rmatch_indices('.').map(|(i, _)| i + 1).chain([0]);
+    for start in starts.take(MAX_LABELS) {
+        let name = &host[start..];
+        let rules = RULES.get(name);
+        if let Some(kind) = rules.and_then(|r| r.exception) {
+            let parent = name.split_once('.').map_or(name, |(_, parent)| parent);
+            return (parent.len(), kind);
+        }
+        if let Some(kind) = rules.and_then(|r| r.exact).or(wildcard) {
+            found = (name.len(), kind);
+        }
+        wildcard = rules.and_then(|r| r.wildcard);
     }
+    found
 }
 
 #[cfg(test)]
@@ -131,9 +95,9 @@ mod tests {
 
     #[test]
     fn agrees_with_the_psl_crate_on_every_rule() {
-        assert!(RULES.lines().count() > 10_000);
+        assert!(LIST.lines().count() > 10_000);
         let mut different = Vec::new();
-        for line in RULES.lines() {
+        for line in LIST.lines() {
             let name = line.trim_end_matches('+').trim_start_matches(['!', '*', '.']);
             for host in [
                 name.to_owned(),
@@ -145,7 +109,9 @@ mod tests {
             ] {
                 // The crate misses `*.run.app` for `mtls.run.app`, because there is
                 // also a longer rule, `*.mtls.run.app`. The standard counts both.
-                let wildcard = host.split_once('.').and_then(|(_, parent)| rule("*.", parent));
+                let wildcard = host
+                    .split_once('.')
+                    .and_then(|(_, parent)| RULES.get(parent)?.wildcard);
                 if wildcard.is_some_and(|kind| find(&host) == (host.len(), kind)) {
                     continue;
                 }
