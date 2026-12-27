@@ -313,14 +313,11 @@ fn site(text: &str) -> Result<String, SetupError> {
     if page(&link).is_some() {
         return Err(SetupError::InvalidDomain(text.to_owned()));
     }
-    let host = host(&link);
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    let shared =
-        psl::domain(host.as_bytes()).is_none() && psl::suffix(host.as_bytes()).is_some_and(|s| s.is_known());
-    if shared {
+    if matches!(&link.host, HostInfo::Name(name) if name.bare_suffix) {
         return Err(SetupError::SharedDomain(text.to_owned()));
     }
-    Ok(host.to_owned())
+    let host = host(&link);
+    Ok(host.strip_prefix("www.").unwrap_or(host).to_owned())
 }
 
 /// Why an [`Analyzer`] could not be set up. Holds the text that was refused.
