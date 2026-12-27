@@ -5,10 +5,13 @@
 //! Country sites such as `google.de` do not need listing: without it they get a
 //! small note that never changes the verdict.
 
+use std::borrow::Cow;
+
+#[derive(Debug, Clone)]
 pub(crate) struct Brand {
-    pub keyword: &'static str,
-    pub name: &'static str,
-    pub domains: &'static [&'static str],
+    pub keyword: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub domains: Cow<'static, [Cow<'static, str>]>,
     /// The keyword is also an everyday word, or unrelated sites often use it, so
     /// it needs stronger evidence.
     pub everyday: bool,
@@ -17,7 +20,10 @@ pub(crate) struct Brand {
 macro_rules! brands {
     ($($kind:ident $keyword:literal $name:literal [$($domain:literal)*])*) => {
         pub(crate) static BRANDS: &[Brand] = &[$(Brand {
-            keyword: $keyword, name: $name, domains: &[$($domain),*], everyday: brands!(@$kind),
+            keyword: Cow::Borrowed($keyword),
+            name: Cow::Borrowed($name),
+            domains: Cow::Borrowed(&[$(Cow::Borrowed($domain)),*]),
+            everyday: brands!(@$kind),
         }),*];
     };
     (@unique) => { false };

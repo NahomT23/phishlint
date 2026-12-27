@@ -13,12 +13,12 @@ const MIN_TYPO_LEN: usize = 6;
 const MIN_INSIDE_LEN: usize = 6;
 
 static KEYWORDS: LazyLock<HashMap<&str, &Brand>> =
-    LazyLock::new(|| BRANDS.iter().map(|b| (b.keyword, b)).collect());
+    LazyLock::new(|| BRANDS.iter().map(|b| (&*b.keyword, b)).collect());
 
 static OFFICIAL: LazyLock<HashMap<&str, &Brand>> = LazyLock::new(|| {
     BRANDS
         .iter()
-        .flat_map(|b| b.domains.iter().map(move |d| (*d, b)))
+        .flat_map(|b| b.domains.iter().map(move |d| (&**d, b)))
         .collect()
 });
 
@@ -40,34 +40,110 @@ pub(crate) enum Kind {
     Typo,
 }
 
-pub(crate) fn official(domain: &str) -> Option<&'static Brand> {
-    OFFICIAL.get(domain).copied()
+/// The built-in brands plus any the caller added, which are looked at first.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Brands {
+    pub custom: Vec<Brand>,
 }
 
-/// Looks for a brand in one lowercase ASCII label.
-pub(crate) fn find(label: &str) -> Option<(&'static Brand, Kind)> {
-    // Encoded labels are compared by how they look, in `checks::foreign_letters`.
-    if lists::contains(ORDINARY, label) || label.starts_with("xn--") {
-        return None;
+impl Brands {
+    fn all(&self) -> impl Iterator<Item = &Brand> {
+        self.custom.iter().chain(BRANDS)
     }
-    find_spelled(label)
-        .or_else(|| {
-            let (brand, _) = swapped_back(label).find_map(|l| find_spelled(&l))?;
-            Some((brand, Kind::Swapped))
-        })
-        .or_else(|| find_typo(label))
-        .or_else(|| find_inside(label))
-}
 
-fn find_inside(label: &str) -> Option<(&'static Brand, Kind)> {
-    let brand = BRANDS.iter().find(|b| {
-        !b.everyday
-            && b.keyword.len() >= MIN_INSIDE_LEN
-            && b.keyword.len() < label.len()
-            && label.contains(b.keyword)
-            && !only_in_ordinary_words(label, b.keyword)
-    })?;
-    Some((brand, Kind::Inside))
+    fn keyword(&self, word: &str) -> Option<&Brand> {
+        self.custom
+            .iter()
+            .find(|b| b.keyword == word)
+            .or_else(|| KEYWORDS.get(word).copied())
+    }
+
+    /// The brand that owns this exact domain.
+    pub fn official(&self, domain: &str) -> Option<&Brand> {
+        self.custom
+            .iter()
+            .find(|b| b.domains.iter().any(|d| d == domain))
+            .or_else(|| OFFICIAL.get(domain).copied())
+    }
+
+    /// Looks for a brand in one lowercase ASCII label.
+    pub fn find(&self, label: &str) -> Option<(&Brand, Kind)> {
+        // Encoded labels are compared by how they look, in `checks::foreign_letters`.
+        if label.starts_with("xn--") {
+            return None;
+        }
+        if lists::contains(ORDINARY, label) {
+            // An ordinary word can still be the exact name of an added brand.
+            let own = self.custom.iter().find(|b| b.keyword == label);
+            return own.map(|b| (b, Kind::Exact));
+        }
+        self.find_spelled(label)
+            .or_else(|| {
+                let (brand, _) = swapped_back(label).find_map(|l| self.find_spelled(&l))?;
+                Some((brand, Kind::Swapped))
+            })
+            .or_else(|| self.find_typo(label))
+            .or_else(|| self.find_inside(label))
+    }
+
+    fn find_inside(&self, label: &str) -> Option<(&Brand, Kind)> {
+        let brand = self.all().find(|b| {
+            !b.everyday
+                && b.keyword.len() >= MIN_INSIDE_LEN
+                && b.keyword.len() < label.len()
+                && label.contains(&*b.keyword)
+                && !only_in_ordinary_words(label, &b.keyword)
+        })?;
+        Some((brand, Kind::Inside))
+    }
+
+    /// Looks for a correctly spelled brand.
+    pub fn find_spelled(&self, label: &str) -> Option<(&Brand, Kind)> {
+        if let Some(brand) = self.keyword(label) {
+            return Some((brand, Kind::Exact));
+        }
+        let joined = if label.contains('-') {
+            Cow::Owned(label.replace('-', ""))
+        } else {
+            Cow::Borrowed(label)
+        };
+        if let Some(brand) = self.keyword(&joined).filter(|b| !b.everyday) {
+            return Some((brand, Kind::Hyphenated));
+        }
+        let with_lure = self.all().find(|b| {
+            // Words such as "trackwise" end in "wise" without meaning the company.
+            let suffix = if b.keyword == "wise" && !label.ends_with("-wise") {
+                None
+            } else {
+                joined.strip_suffix(&*b.keyword)
+            };
+            let around = [joined.strip_prefix(&*b.keyword), suffix];
+            around.into_iter().flatten().any(only_lures)
+        });
+        if let Some(brand) = with_lure {
+            return Some((brand, Kind::WithLure));
+        }
+        if !label.contains('-') {
+            return None;
+        }
+        let brand = label
+            .split('-')
+            .find_map(|word| self.keyword(word).filter(|b| !b.everyday))?;
+        let lure = label.split('-').any(|word| lists::contains(LURE_WORDS, word));
+        Some((brand, if lure { Kind::WithLure } else { Kind::Word }))
+    }
+
+    fn find_typo(&self, label: &str) -> Option<(&Brand, Kind)> {
+        label
+            .split('-')
+            .filter(|w| is_typo_candidate(w))
+            .find_map(|word| {
+                self.all().find(|b| {
+                    !b.everyday && b.keyword.len() >= MIN_TYPO_LEN && one_edit_apart(word, &b.keyword)
+                })
+            })
+            .map(|brand| (brand, Kind::Typo))
+    }
 }
 
 /// Whether every mention of the brand is part of a word such as `revolution`.
@@ -80,42 +156,6 @@ fn only_in_ordinary_words(label: &str, keyword: &str) -> bool {
         && !words
             .fold(Cow::Borrowed(label), |rest, w| rest.replace(w, "-").into())
             .contains(keyword)
-}
-
-/// Looks for a correctly spelled brand.
-pub(crate) fn find_spelled(label: &str) -> Option<(&'static Brand, Kind)> {
-    if let Some(brand) = KEYWORDS.get(label) {
-        return Some((brand, Kind::Exact));
-    }
-    let joined = if label.contains('-') {
-        Cow::Owned(label.replace('-', ""))
-    } else {
-        Cow::Borrowed(label)
-    };
-    if let Some(brand) = KEYWORDS.get(&*joined).filter(|b| !b.everyday) {
-        return Some((brand, Kind::Hyphenated));
-    }
-    let with_lure = BRANDS.iter().find(|b| {
-        // Words such as "trackwise" end in "wise" without meaning the company.
-        let suffix = if b.keyword == "wise" && !label.ends_with("-wise") {
-            None
-        } else {
-            joined.strip_suffix(b.keyword)
-        };
-        let around = [joined.strip_prefix(b.keyword), suffix];
-        around.into_iter().flatten().any(only_lures)
-    });
-    if let Some(brand) = with_lure {
-        return Some((brand, Kind::WithLure));
-    }
-    if !label.contains('-') {
-        return None;
-    }
-    let brand = label
-        .split('-')
-        .find_map(|word| KEYWORDS.get(word).filter(|b| !b.everyday))?;
-    let lure = label.split('-').any(|word| lists::contains(LURE_WORDS, word));
-    Some((brand, if lure { Kind::WithLure } else { Kind::Word }))
 }
 
 /// Whether text is one or two lure words, optionally with digits around them, as
@@ -158,18 +198,6 @@ fn swapped_back(label: &str) -> impl Iterator<Item = String> {
         let joined = pairs.then(|| text.replace("rn", "m").replace("vv", "w"));
         joined.into_iter().chain(digits.then_some(text))
     })
-}
-
-fn find_typo(label: &str) -> Option<(&'static Brand, Kind)> {
-    label
-        .split('-')
-        .filter(|w| is_typo_candidate(w))
-        .find_map(|word| {
-            BRANDS
-                .iter()
-                .find(|b| !b.everyday && b.keyword.len() >= MIN_TYPO_LEN && one_edit_apart(word, b.keyword))
-        })
-        .map(|brand| (brand, Kind::Typo))
 }
 
 fn is_typo_candidate(word: &str) -> bool {
@@ -217,14 +245,15 @@ mod tests {
                 b.keyword
             );
             assert!(!b.domains.is_empty(), "{}", b.keyword);
-            for d in b.domains {
-                assert_eq!(*d, d.to_ascii_lowercase());
+            for d in b.domains.iter() {
+                assert_eq!(**d, d.to_ascii_lowercase());
             }
         }
     }
 
     #[test]
     fn matches_each_kind() {
+        let brands = Brands::default();
         for (label, brand, kind) in [
             ("paypal", "PayPal", Kind::Exact),
             ("paypal-login", "PayPal", Kind::WithLure),
@@ -246,8 +275,8 @@ mod tests {
             ("revolut-revolution", "Revolut", Kind::Word),
             ("getrevolutrevolution", "Revolut", Kind::Inside),
         ] {
-            let (b, k) = find(label).unwrap_or_else(|| panic!("{label}: no match"));
-            assert_eq!((b.name, k), (brand, kind), "{label}");
+            let (b, k) = brands.find(label).unwrap_or_else(|| panic!("{label}: no match"));
+            assert_eq!((&*b.name, k), (brand, kind), "{label}");
         }
     }
 
@@ -278,7 +307,7 @@ mod tests {
             "zoominfo",
             "",
         ] {
-            assert!(find(label).is_none(), "{label}");
+            assert!(Brands::default().find(label).is_none(), "{label}");
         }
     }
 

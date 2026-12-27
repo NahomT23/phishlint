@@ -7,8 +7,9 @@ use unicode_security::MixedScript;
 
 use crate::{
     Check, Reason, Verdict,
+    analyzer::Rules,
     lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
-    matching::{self, Kind},
+    matching::Kind,
     parse::{self, HostInfo, Link, Name, WebLink},
     report, services,
 };
@@ -45,23 +46,33 @@ pub(crate) fn dangerous_scheme(scheme: &str) -> Findings {
 }
 
 /// `depth` counts the redirect links this one was found inside.
-pub(crate) fn run(link: &WebLink, depth: usize) -> Findings {
+pub(crate) fn run(link: &WebLink, rules: &Rules, depth: usize) -> Findings {
     let mut out = Findings::default();
-    user_info(link, &mut out);
+    if rules.is_blocked(link) {
+        out.add(
+            Check::Blocked,
+            100,
+            "This link is on a list of known harmful links",
+        );
+    }
+    user_info(link, rules, &mut out);
     port(link, &mut out);
-    path_and_query(link, &mut out);
-    if !redirect(link, depth, &mut out) {
-        second_address(link, &mut out);
+    path_and_query(link, rules, &mut out);
+    if !redirect(link, rules, depth, &mut out) {
+        second_address(link, rules, &mut out);
     }
     match &link.host {
         HostInfo::Ip(ip) => ip_host(*ip, &link.raw_host, &mut out),
         HostInfo::Name(name) => {
             host_encoding(&link.raw_host, name, &mut out);
-            if !is_official(name) {
-                brands(name, &mut out);
+            if rules.is_trusted(&name.ascii) {
+                return out;
+            }
+            if !is_official(name, rules) {
+                brands(name, rules, &mut out);
                 domain_shape(name, &mut out);
             }
-            if let Some(brand) = services::imitated_brand(name, &link.url) {
+            if let Some(brand) = services::imitated_brand(name, &link.url, &rules.brands) {
                 out.add(
                     Check::BrandMisplaced,
                     45,
@@ -87,27 +98,27 @@ pub(crate) fn run(link: &WebLink, depth: usize) -> Findings {
 }
 
 /// Whether a listed brand owns this host.
-fn is_official(name: &Name) -> bool {
-    if matching::official(name.domain()).is_some() {
+fn is_official(name: &Name, rules: &Rules) -> bool {
+    if rules.brands.official(name.domain()).is_some() {
         return true;
     }
     // Suffixes such as `gov.uk`, and names below another company's domain such as
     // `pagseguro.uol.com.br`, are listed whole. This must not apply to
     // `github.io`, where anyone can have a subdomain.
     !name.shared_hosting
-        && (matching::official(&name.ascii).is_some()
+        && (rules.brands.official(&name.ascii).is_some()
             || name
                 .ascii
                 .match_indices('.')
-                .any(|(i, _)| matching::official(&name.ascii[i + 1..]).is_some()))
+                .any(|(i, _)| rules.brands.official(&name.ascii[i + 1..]).is_some()))
 }
 
-fn brands(name: &Name, out: &mut Findings) {
+fn brands(name: &Name, rules: &Rules, out: &mut Findings) {
     let domain = name.domain();
     let before = out.0.len();
 
-    if let Some((brand, kind)) = matching::find(name.label()) {
-        let brand_name = brand.name;
+    if let Some((brand, kind)) = rules.brands.find(name.label()) {
+        let brand_name = &brand.name;
         match kind {
             Kind::Exact => {
                 let tld = last_label(name.suffix());
@@ -138,11 +149,11 @@ fn brands(name: &Name, out: &mut Findings) {
     }
 
     if !name.subdomain().is_empty() {
-        subdomain_brand(name, out);
+        subdomain_brand(name, rules, out);
     }
 
     if name.ascii.contains("xn--") {
-        foreign_letters(name, out);
+        foreign_letters(name, rules, out);
     }
 
     if out.0.len() == before && has_strong_lure(name.label()) {
@@ -159,7 +170,7 @@ fn has_strong_lure(label: &str) -> bool {
     label.split('-').any(|w| lists::contains(STRONG_LURES, w))
 }
 
-fn subdomain_brand(name: &Name, out: &mut Findings) {
+fn subdomain_brand(name: &Name, rules: &Rules, out: &mut Findings) {
     let (sub, domain) = (name.subdomain(), name.domain());
     // Every run of whole labels: `www.paypal.com` contains `paypal.com`.
     // Only two- and three-label runs can be listed domains.
@@ -169,7 +180,7 @@ fn subdomain_brand(name: &Name, out: &mut Findings) {
         let mut end = start + label.len();
         for next in labels[i + 1..].iter().take(2) {
             end += 1 + next.len();
-            if let Some(brand) = matching::official(&sub[start..end]) {
+            if let Some(brand) = rules.brands.official(&sub[start..end]) {
                 out.add(
                     Check::BrandMisplaced,
                     65,
@@ -187,7 +198,7 @@ fn subdomain_brand(name: &Name, out: &mut Findings) {
     // `usps.com-track.top` reads as `usps.com`, but belongs to `com-track.top`.
     if let (Some(last), Some((ending, _))) = (labels.last(), name.label().split_once('-')) {
         let shown = format!("{last}.{ending}");
-        if let Some(brand) = matching::official(&shown) {
+        if let Some(brand) = rules.brands.official(&shown) {
             out.add(
                 Check::BrandMisplaced,
                 65,
@@ -204,13 +215,13 @@ fn subdomain_brand(name: &Name, out: &mut Findings) {
         && !lists::contains(RISKY_TLDS, last_label(name.suffix()))
         && !has_strong_lure(name.label());
     let found = labels.iter().find_map(|l| {
-        matching::find(l).filter(|(b, k)| {
-            let expected = b.everyday || (ordinary_site && lists::contains(SELF_HOSTED, b.keyword));
+        rules.brands.find(l).filter(|(b, k)| {
+            let expected = b.everyday || (ordinary_site && lists::contains(SELF_HOSTED, &b.keyword));
             *k != Kind::Typo && !(expected && *k == Kind::Exact)
         })
     });
     if let Some((brand, kind)) = found {
-        let brand = brand.name;
+        let brand = &brand.name;
         if kind == Kind::Swapped {
             out.add(
                 Check::BrandLookalike,
@@ -233,7 +244,7 @@ fn is_accent(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36f}')
 }
 
-fn foreign_letters(name: &Name, out: &mut Findings) {
+fn foreign_letters(name: &Name, rules: &Rules, out: &mut Findings) {
     let labels = || name.unicode.split('.').filter(|l| !l.is_ascii());
     let brand = labels().find_map(|label| {
         // Replaces each letter with the plain one it looks like (UTS #39). That
@@ -242,7 +253,10 @@ fn foreign_letters(name: &Name, out: &mut Findings) {
             .filter(|c| !is_accent(*c))
             .collect();
         let plain = plain.to_lowercase();
-        matching::find_spelled(&plain.replace("rn", "m")).or_else(|| matching::find_spelled(&plain))
+        rules
+            .brands
+            .find_spelled(&plain.replace("rn", "m"))
+            .or_else(|| rules.brands.find_spelled(&plain))
     });
     // Look at every label for a brand first: an odd label in front must not hide it.
     if let Some((brand, _)) = brand {
@@ -260,7 +274,7 @@ fn foreign_letters(name: &Name, out: &mut Findings) {
             45,
             format!("\"{label}\" mixes letters from different alphabets, a common way to fake a name"),
         );
-    } else if let Some(brand) = labels().find_map(brand_beside_other_script) {
+    } else if let Some(brand) = labels().find_map(|l| brand_beside_other_script(l, rules)) {
         out.add(
             Check::BrandMisplaced,
             40,
@@ -273,12 +287,15 @@ fn foreign_letters(name: &Name, out: &mut Findings) {
 }
 
 /// A plainly written brand next to another script, as in `paypal公式`.
-fn brand_beside_other_script(label: &str) -> Option<&'static str> {
+fn brand_beside_other_script<'a>(label: &str, rules: &'a Rules) -> Option<&'a str> {
     if label.is_single_script() {
         return None;
     }
     let latin = label.replace(|c: char| !c.is_ascii(), "-");
-    matching::find_spelled(latin.trim_matches('-')).map(|(brand, _)| brand.name)
+    rules
+        .brands
+        .find_spelled(latin.trim_matches('-'))
+        .map(|(brand, _)| &*brand.name)
 }
 
 /// Whether a label combines alphabets that are not normally used together.
@@ -418,14 +435,14 @@ fn host_encoding(raw: &str, name: &Name, out: &mut Findings) {
     }
 }
 
-fn user_info(link: &WebLink, out: &mut Findings) {
+fn user_info(link: &WebLink, rules: &Rules, out: &mut Findings) {
     let user = link.url.username();
     if user.is_empty() && link.url.password().is_none() {
         return;
     }
     let host = link.url.host_str().unwrap_or_default();
     let user = user.to_ascii_lowercase();
-    if user.contains('.') || user.contains("%2e") || matching::find(&user).is_some() {
+    if user.contains('.') || user.contains("%2e") || rules.brands.find(&user).is_some() {
         out.add(
             Check::UserInfo,
             60,
@@ -456,7 +473,7 @@ fn is_own(link: &WebLink, host: &str) -> bool {
     }
 }
 
-fn path_and_query(link: &WebLink, out: &mut Findings) {
+fn path_and_query(link: &WebLink, rules: &Rules, out: &mut Findings) {
     let path = link.url.path();
     if looks_over_encoded(path) || link.url.query().is_some_and(looks_over_encoded) {
         out.add(Check::Encoding, 15, "Hides ordinary letters behind % codes");
@@ -464,8 +481,8 @@ fn path_and_query(link: &WebLink, out: &mut Findings) {
     if let HostInfo::Name(name) = &link.host {
         let fake = path
             .split('/')
-            .find(|s| s.contains('.') && matching::official(&s.to_ascii_lowercase()).is_some());
-        if let Some(segment) = fake.filter(|_| !is_official(name)) {
+            .find(|s| s.contains('.') && rules.brands.official(&s.to_ascii_lowercase()).is_some());
+        if let Some(segment) = fake.filter(|_| !is_official(name, rules) && !rules.is_trusted(&name.ascii)) {
             out.add(
                 Check::BrandMisplaced,
                 15,
@@ -480,7 +497,7 @@ fn path_and_query(link: &WebLink, out: &mut Findings) {
 
 /// Handles links such as `google.com/url?q=...`, whose real destination is a
 /// known part of the link. Returns whether this is one.
-fn redirect(link: &WebLink, depth: usize, out: &mut Findings) -> bool {
+fn redirect(link: &WebLink, rules: &Rules, depth: usize, out: &mut Findings) -> bool {
     let HostInfo::Name(name) = &link.host else {
         return false;
     };
@@ -495,7 +512,7 @@ fn redirect(link: &WebLink, depth: usize, out: &mut Findings) -> bool {
         out.add(Check::EmbeddedUrl, 10, format!("Sends you on to {host}"));
     }
     if depth < MAX_REDIRECTS {
-        let found = run(&target, depth + 1).0;
+        let found = run(&target, rules, depth + 1).0;
         // Ordinary destinations add nothing, so ordinary redirects stay unflagged.
         if report::verdict(&found) != Verdict::NoSignals {
             let found = found.into_iter().filter(|r| r.check != Check::EmbeddedUrl);
@@ -505,22 +522,32 @@ fn redirect(link: &WebLink, depth: usize, out: &mut Findings) -> bool {
     true
 }
 
-fn second_address(link: &WebLink, out: &mut Findings) {
+fn second_address(link: &WebLink, rules: &Rules, out: &mut Findings) {
     // Decoding costs time, so only do it when a link could be inside.
     let query = link.url.query().unwrap_or_default();
     if query.contains("//") || query.contains("%2F") || query.contains("%2f") {
-        let foreign = link.url.query_pairs().find_map(|(_, v)| {
+        let mut foreign = None;
+        for (_, value) in link.url.query_pairs() {
             // `//evil.example` keeps the scheme of the page it is on.
-            let v = if v.starts_with("//") {
-                format!("https:{v}").into()
-            } else {
-                v
+            if !(value.starts_with("//") || value.contains("://")) {
+                continue;
+            }
+            let Ok(Link::Web(target)) = parse::parse(&value) else {
+                continue;
             };
-            let url = url::Url::parse(&v)
-                .ok()
-                .filter(|u| matches!(u.scheme(), "http" | "https"))?;
-            url.host_str().filter(|t| !is_own(link, t)).map(str::to_owned)
-        });
+            if rules.is_blocked(&target) {
+                out.add(
+                    Check::Blocked,
+                    100,
+                    "Contains an address that is on a list of known harmful links",
+                );
+                return;
+            }
+            let host = target.url.host_str().unwrap_or_default();
+            if foreign.is_none() && !is_own(link, host) {
+                foreign = Some(host.to_owned());
+            }
+        }
         if let Some(target) = foreign {
             out.add(
                 Check::EmbeddedUrl,
