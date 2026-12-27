@@ -6,6 +6,7 @@ mod checks;
 mod lists;
 mod matching;
 mod parse;
+mod random;
 mod report;
 mod services;
 mod text;

@@ -12,7 +12,7 @@ use crate::{
     lists::{self, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::Kind,
     parse::{self, HostInfo, Link, Name, WebLink},
-    report, services,
+    random, report, services,
 };
 
 const MANY_SUBDOMAINS: usize = 4;
@@ -164,7 +164,7 @@ fn brands(name: &Name, rules: &Rules, out: &mut Findings) {
                 let risky = lists::contains(RISKY_TLDS, tld);
                 // Brands run many country sites, such as `google.de`, so a
                 // two-letter ending is only worth a note.
-                let country_site = tld.len() == 2 && !risky && !name.shared_hosting;
+                let country_site = tld.len() == 2 && !risky && !name.shared_hosting && !brand.one_site;
                 if country_site && !brand.everyday {
                     out.add_brand(
                         Check::UnconfirmedBrand,
@@ -257,9 +257,14 @@ fn subdomain_brand(name: &Name, rules: &Rules, out: &mut Findings) {
     let ordinary_site = !name.shared_hosting
         && !lists::contains(RISKY_TLDS, last_label(name.suffix()))
         && !has_strong_lure(name.label());
+    // `outlook.example.com` is normal; `outlook.access-alert.com` is not.
+    let alarming = name.label().split('-').any(|w| {
+        lists::contains(STRONG_LURES, w) || matches!(w, "alert" | "alerts" | "security" | "support")
+    });
     let found = labels.iter().find_map(|l| {
         rules.brands.find(l).filter(|(b, k)| {
-            let expected = b.everyday || (ordinary_site && lists::contains(SELF_HOSTED, &b.keyword));
+            let expected =
+                (b.everyday && !alarming) || (ordinary_site && lists::contains(SELF_HOSTED, &b.keyword));
             *k != Kind::Typo && !(expected && *k == Kind::Exact)
         })
     });
@@ -384,7 +389,7 @@ fn domain_shape(name: &Name, out: &mut Findings) {
             10,
             format!("Hosted on {}, where anyone can publish a page", name.suffix()),
         );
-        if looks_random(name.label()) {
+        if random::looks_random(name.label()) {
             out.add(
                 Check::RandomName,
                 20,
@@ -410,17 +415,6 @@ fn domain_shape(name: &Name, out: &mut Findings) {
     if !label.starts_with("xn--") && label.matches('-').count() >= MANY_HYPHENS {
         out.add(Check::ManyHyphens, 10, format!("{domain} contains many hyphens"));
     }
-}
-
-/// Two or more parts that mix letters with digits or are long numbers, as in
-/// `4wpv-l5h-93tr`.
-fn looks_random(label: &str) -> bool {
-    let odd = label.split('-').filter(|part| {
-        let digits = part.bytes().filter(u8::is_ascii_digit).count();
-        let mixed = part.len() >= 3 && digits > 0 && digits < part.len();
-        mixed || (digits == part.len() && digits >= 6)
-    });
-    !label.starts_with("xn--") && odd.count() >= 2
 }
 
 fn last_label(suffix: &str) -> &str {
@@ -529,13 +523,16 @@ fn path_and_query(link: &WebLink, rules: &Rules, out: &mut Findings) {
         let fake = path
             .split('/')
             .filter(|s| s.contains('.'))
+            // `facebook.com-1024.html` is made to look like `facebook.com`.
+            .map(|s| s.split_once('-').map_or(s, |(s, _)| s))
             .find_map(|s| Some((s, rules.brands.official(&s.to_ascii_lowercase())?)));
         if let Some((segment, brand)) =
             fake.filter(|_| !is_official(name, rules) && !rules.is_trusted(&name.ascii))
         {
+            let weight = if name.shared_hosting { 30 } else { 15 };
             out.add_brand(
                 Check::BrandMisplaced,
-                15,
+                weight,
                 &brand.name,
                 format!(
                     "Shows {segment} later in the link, but the real domain is {}",

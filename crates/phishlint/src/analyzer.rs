@@ -107,6 +107,8 @@ impl Analyzer {
             name: name.trim().to_owned().into(),
             domains: own.into(),
             everyday,
+            // The caller lists every domain it owns.
+            one_site: !everyday,
         });
         Ok(self)
     }
