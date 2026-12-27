@@ -148,19 +148,21 @@ impl Analyzer {
     pub fn analyze(&self, link: &str) -> Result<Report, AnalyzeError> {
         let link = match parse::parse(link)? {
             Link::Dangerous(scheme) => {
-                return Ok(Report::new(checks::dangerous_scheme(scheme).0, None, None));
+                return Ok(Report::new(checks::dangerous_scheme(scheme).0));
             }
             Link::Web(link) => link,
         };
-        let findings = checks::run(&link, &self.rules, 0).0;
-        let (host, domain) = match link.host {
-            HostInfo::Ip(ip) => (ip.to_string(), None),
+        let mut report = Report::new(checks::run(&link, &self.rules, 0).0);
+        report.destination = checks::destination(&link);
+        report.url = Some(link.url.into());
+        match link.host {
+            HostInfo::Ip(ip) => report.host = Some(ip.to_string()),
             HostInfo::Name(name) => {
-                let domain = name.domain().to_owned();
-                (name.ascii, Some(domain))
+                report.domain = Some(name.domain().to_owned());
+                report.host = Some(name.ascii);
             }
-        };
-        Ok(Report::new(findings, Some(host), domain))
+        }
+        Ok(report)
     }
 }
 

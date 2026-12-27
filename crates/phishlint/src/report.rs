@@ -122,6 +122,8 @@ pub struct Reason {
     /// Plain-language explanation. The wording may change between versions;
     /// match on [`Reason::check`] instead.
     pub message: String,
+    /// The brand being imitated or mentioned, such as `PayPal`.
+    pub brand: Option<String>,
 }
 
 /// The analysis of one link.
@@ -140,6 +142,12 @@ pub struct Report {
     pub host: Option<String>,
     /// The part of the host somebody registered, such as `secure-login.xyz`.
     pub domain: Option<String>,
+    /// The full address a browser would open, tidied up and with `https://` added
+    /// if it was missing. Empty for links such as `javascript:`, which should not
+    /// be made clickable.
+    pub url: Option<String>,
+    /// Where a known redirect link, such as `google.com/url?q=...`, finally leads.
+    pub destination: Option<String>,
 }
 
 fn score(reasons: &[Reason]) -> u8 {
@@ -154,15 +162,17 @@ pub(crate) fn verdict(reasons: &[Reason]) -> Verdict {
 }
 
 impl Report {
-    pub(crate) fn new(mut reasons: Vec<Reason>, host: Option<String>, domain: Option<String>) -> Self {
+    pub(crate) fn new(mut reasons: Vec<Reason>) -> Self {
         reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
         let score = score(&reasons);
         Self {
             score,
             verdict: Verdict::from_score(score),
             reasons,
-            host,
-            domain,
+            host: None,
+            domain: None,
+            url: None,
+            destination: None,
         }
     }
 
