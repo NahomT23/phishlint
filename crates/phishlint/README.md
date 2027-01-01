@@ -69,10 +69,12 @@ let report = analyzer.analyze_with_text("https://evil.example", "www.paypal.com"
 | Letters from other alphabets | Cyrillic `а` in `pаypal.com` |
 | Decoy text before an `@` | `paypal.com@evil.example` |
 | IP addresses, including disguised ones | `http://3405803785/` |
-| Badly written links, whatever the name | `https//example.com`, `example.c0m`, `example .com` |
+| Badly written links, whatever the name | `https//example.com`, `example.c0m`, `example .com`, `example.com\@other.net` |
 | Another website's name in front | `example.com.other.net` |
 | Encoded website names | `ex%61mple.com` |
 | Links that run code | `javascript:`, `data:` |
+| Links that open an app | `ms-word:`, `search-ms:` |
+| Programs to download, and programs named like documents | `update.apk`, `invoice.pdf.exe` |
 | Risky endings, shorteners, shared hosting | `.top`, `bit.ly`, `pages.dev` |
 | Random names on shared hosting, lure words, many subdomains or hyphens | `4wpv-l5h-93tr.pages.dev` |
 | Unusual ports and second addresses | `?next=https://other.example` |
@@ -95,7 +97,8 @@ The score comes from rules. It is not a probability.
 ## Accuracy
 
 Version 0.2.0, measured on 27 December 2026, on links held back while the rules were tuned.
-"Flagged" means `Suspicious` or `HighRisk`.
+"Flagged" means `Suspicious` or `HighRisk`. Checks added after that date did not lower
+these figures.
 
 | List | Links | Flagged | `HighRisk` |
 |---|---|---|---|

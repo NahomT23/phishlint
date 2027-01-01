@@ -17,10 +17,14 @@ pub(crate) static SHORTENERS: &[&str] = &[
     "buff.ly",
     "clck.ru",
     "cutt.ly",
+    "cutt.us",
+    "da.gd",
+    "dub.sh",
     "goo.su",
     "is.gd",
     "ity.im",
     "l.ead.me",
+    "lnkd.in",
     "lnkiy.com",
     "n9.cl",
     "ow.ly",
@@ -33,6 +37,7 @@ pub(crate) static SHORTENERS: &[&str] = &[
     "shorturl.gg",
     "soo.gd",
     "surl.li",
+    "t.co",
     "t.ly",
     "t2m.io",
     "tiny.cc",
@@ -44,6 +49,19 @@ pub(crate) static SHORTENERS: &[&str] = &[
     "urlz.fr",
     "v.gd",
     "vk.cc",
+    "x.gd",
+];
+
+/// File endings that run as a program.
+pub(crate) static PROGRAMS: &[&str] = &[
+    "apk", "appx", "bat", "cmd", "dmg", "exe", "hta", "iso", "jar", "lnk", "msi", "msix", "pif", "pkg",
+    "ps1", "scr", "vbs", "wsf",
+];
+
+/// File endings that people expect to be harmless.
+pub(crate) static DOCUMENTS: &[&str] = &[
+    "csv", "doc", "docx", "gif", "html", "jpeg", "jpg", "mp3", "mp4", "pdf", "png", "ppt", "pptx", "rtf",
+    "txt", "xls", "xlsx",
 ];
 
 /// Words that phishing domains add to a brand name.
@@ -206,7 +224,12 @@ pub(crate) static ORDINARY: &[&str] = &[
     "shoppe",
     "shrill",
     "skill",
+    "sparkassen",
     "switch",
+    "telegraf",
+    "telegrama",
+    "telegramm",
+    "telegrams",
     "tinted",
     "titter",
     "tremor",
@@ -216,6 +239,13 @@ pub(crate) static ORDINARY: &[&str] = &[
     "vined",
     "witch",
     "zoominfo",
+];
+
+/// Real words one letter away from a brand that is itself an everyday word.
+pub(crate) static NEAR_EVERYDAY: &[&str] = &[
+    "bookings", "booming", "booting", "broking", "cooking", "correo", "hedger", "hooking", "imports",
+    "impost", "interact", "krakens", "ledge", "ledgers", "ledges", "lodger", "looking", "medicate",
+    "outlooks", "pledger", "stride", "strike", "strip", "striped", "stripes", "strips", "strive", "tripe",
 ];
 
 /// Ordinary words with a brand name inside them, such as Revolut in `revolution`.
@@ -265,9 +295,12 @@ mod tests {
         for list in [
             RISKY_TLDS,
             SHORTENERS,
+            PROGRAMS,
+            DOCUMENTS,
             LURE_WORDS,
             STRONG_LURES,
             ORDINARY,
+            NEAR_EVERYDAY,
             WORDS_WITH_BRANDS,
             PRIVATE_ENDINGS,
             SELF_HOSTED,

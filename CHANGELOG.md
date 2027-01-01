@@ -14,6 +14,11 @@ New:
   links split up as `example .com` or `example dot com`.
 - Another website's name in front of the real one, as in `example.com.other.net`, is
   suspicious.
+- Backslashes after the website name, as in `https://example.com\@other.net`, and a
+  repeated `https://https://` count as badly written.
+- Links that open an app, such as `ms-word:` and `search-ms:`, are checked instead of
+  refused.
+- Downloads of programs are noted, and `invoice.pdf.exe` is suspicious.
 - Reports include the full `url`, the final `destination` of known redirects and the
   imitated `brand`, for link cards.
 - npm: a `phishlint` command, and support for the Edge runtime of Next.js.
@@ -24,7 +29,13 @@ Better:
   and 37.3% to 44.7% on OpenPhish. False alarms on popular sites stayed at 1.3%.
 - New brands, including AT&T Mail, WeTransfer, CBE Birr, Awash Bank, Dashen Bank and
   Bank of Abyssinia.
-- The browser download is about 332 KB instead of 480 KB.
+- Misspellings of Telegram, WordPress, Sparkasse and Raiffeisen, lookalike letters in
+  everyday names such as Outlook, and names like `apple-account-check.com`.
+- Misspelled brands with repeated letters, or on free hosting, as in
+  `ledzer-live.square.site`.
+- `t.co`, `lnkd.in` and five more shorteners, and where Bing, Google Ads and Google
+  Translate links lead.
+- The browser download is about 337 KB instead of 480 KB.
 
 Changed:
 

@@ -157,6 +157,13 @@ fn find_scheme(text: &str, start: usize, end: usize) -> Option<Range<usize>> {
             "data:text/",
             "data:application/",
             "data:image/svg",
+            "intent://",
+            "ms-appinstaller:",
+            "ms-excel:",
+            "ms-msdt:",
+            "ms-powerpoint:",
+            "ms-word:",
+            "search-ms:",
         ]
         .iter()
         .find(|s| !inside_word && has(0, s) && rest.len() > s.len())
@@ -196,6 +203,11 @@ fn next_link(text: &str, body: usize, end: usize) -> usize {
     let mut from = body;
     while let Some(next) = find_scheme(text, from, end) {
         let between = &text[body..next.start];
+        // `https://https://example.com` is one badly written link.
+        if between.is_empty() {
+            from = next.end;
+            continue;
+        }
         if !between.contains(['/', '?', '#'])
             || (between.ends_with([',', ';', ')', ']']) && !between.contains('?'))
         {
@@ -497,6 +509,10 @@ mod tests {
             ("*evil.com* _b.com_", vec!["evil.com", "b.com"]),
             ("<a href=\"https://evil.com\">x</a>", vec!["https://evil.com"]),
             ("seehttps://evil.com", vec!["https://evil.com"]),
+            (
+                "go https://https://evil.com/a",
+                vec!["https://https://evil.com/a"],
+            ),
             ("HTTPS://EVIL.COM/A", vec!["HTTPS://EVIL.COM/A"]),
             ("EVIL.COM", vec!["EVIL.COM"]),
             ("hxxps://evil[.]com/a", vec!["hxxps://evil[.]com/a"]),

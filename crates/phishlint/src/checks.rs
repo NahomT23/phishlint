@@ -9,9 +9,9 @@ use crate::{
     Check, Reason, Verdict,
     analyzer::{Rules, host},
     brands::Brand,
-    lists::{self, PRIVATE_ENDINGS, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
+    lists::{self, DOCUMENTS, PRIVATE_ENDINGS, PROGRAMS, RISKY_TLDS, SELF_HOSTED, SHORTENERS, STRONG_LURES},
     matching::Kind,
-    parse::{self, HostInfo, Link, Name, WebLink},
+    parse::{self, AppLink, HostInfo, Link, Name, WebLink},
     random, report, services,
 };
 
@@ -54,6 +54,34 @@ pub(crate) fn dangerous_scheme(scheme: &str) -> Findings {
     out
 }
 
+pub(crate) fn app_link(link: &AppLink, rules: &Rules) -> Findings {
+    let mut out = Findings::default();
+    let from = link
+        .target
+        .as_ref()
+        .map(|t| format!(" and gives it an address on {}", host(t)))
+        .unwrap_or_default();
+    // SharePoint opens its own documents in Word like this.
+    let known = link.target.as_ref().is_some_and(|t| match &t.host {
+        HostInfo::Name(name) => rules.is_trusted(&name.ascii) || is_official(name, rules),
+        HostInfo::Ip(_) => false,
+    });
+    let weight = match (link.often_abused, known) {
+        (true, _) => 60,
+        (false, true) => 10,
+        (false, false) => 35,
+    };
+    out.add(
+        Check::AppLink,
+        weight,
+        format!("Opens {} instead of a website{from}", link.app),
+    );
+    if let Some(target) = &link.target {
+        out.0.extend(run(target, rules, 0).0);
+    }
+    out
+}
+
 /// `depth` counts the redirect links this one was found inside.
 pub(crate) fn run(link: &WebLink, rules: &Rules, depth: usize) -> Findings {
     let mut out = Findings::default();
@@ -67,6 +95,7 @@ pub(crate) fn run(link: &WebLink, rules: &Rules, depth: usize) -> Findings {
     user_info(link, rules, &mut out);
     port(link, &mut out);
     path_and_query(link, rules, &mut out);
+    download(link, rules, &mut out);
     if !redirect(link, rules, depth, &mut out) {
         second_address(link, rules, &mut out);
     }
@@ -243,8 +272,20 @@ fn brands(name: &Name, rules: &Rules, out: &mut Findings) {
             Kind::Word | Kind::Inside => out.add_brand(Check::BrandMisplaced, 40, brand_name, format!("Contains the name {brand_name}, but {domain} is not a known {brand_name} domain")),
             Kind::Hyphenated => out.add_brand(Check::BrandLookalike, 45, brand_name, format!("{domain} is {brand_name} with hyphens added")),
             Kind::Swapped => out.add_brand(Check::BrandLookalike, 65, brand_name, format!("{domain} swaps characters to look like {brand_name}")),
-            Kind::Typo => out.add_brand(Check::BrandLookalike, 45, brand_name, format!("{domain} is one letter away from {brand_name}")),
+            Kind::Typo => out.add_brand(Check::BrandLookalike, 45, brand_name, format!("{domain} looks like a misspelling of {brand_name}")),
         }
+    }
+
+    if name.shared_hosting
+        && out.0.len() == before
+        && let Some(brand) = rules.brands.find_hosted_typo(name.label())
+    {
+        out.add_brand(
+            Check::BrandLookalike,
+            35,
+            &brand.name,
+            format!("{domain} looks like a misspelling of {}", brand.name),
+        );
     }
 
     if !name.subdomain().is_empty() {
@@ -601,6 +642,39 @@ fn path_and_query(link: &WebLink, rules: &Rules, out: &mut Findings) {
                 ),
             );
         }
+    }
+}
+
+/// A program to download, such as `update.apk` or `invoice.pdf.exe`.
+fn download(link: &WebLink, rules: &Rules, out: &mut Findings) {
+    if let HostInfo::Name(name) = &link.host
+        && (rules.is_trusted(&name.ascii) || is_official(name, rules))
+    {
+        return;
+    }
+    let file = link.url.path().rsplit('/').next().unwrap_or_default();
+    let Some((name, ending)) = file.rsplit_once('.') else {
+        return;
+    };
+    let ending = ending.to_ascii_lowercase();
+    if name.is_empty() || !lists::contains(PROGRAMS, &ending) {
+        return;
+    }
+    // Spaces can push the real ending out of sight.
+    let name = name.to_ascii_lowercase().replace("%20", "");
+    let shown = name.rsplit_once('.').map(|(_, e)| e);
+    if let Some(shown) = shown.filter(|e| lists::contains(DOCUMENTS, e)) {
+        out.add(
+            Check::RiskyDownload,
+            45,
+            format!("Looks like a .{shown} file, but it is a .{ending} program"),
+        );
+    } else {
+        out.add(
+            Check::RiskyDownload,
+            20,
+            format!("Downloads a program (.{ending}), which can harm your device"),
+        );
     }
 }
 

@@ -23,8 +23,16 @@ pub(crate) fn redirect_target(name: &Name, url: &Url) -> Option<String> {
     if google && let Some(page) = path.strip_prefix("/amp/s/") {
         return Some(format!("https://{page}"));
     }
+    if matches!(name.ascii.as_str(), "bing.com" | "www.bing.com") && path == "/ck/a" {
+        // `a1` and then the address in base64.
+        let (_, value) = url.query_pairs().find(|(k, _)| k == "u")?;
+        return base64(value.strip_prefix("a1")?).filter(|target| target.starts_with("http"));
+    }
     let keys: &[&str] = match (name.ascii.as_str(), path) {
         (_, "/url") if google => &["q", "url"],
+        (_, "/aclk") if google => &["adurl"],
+        ("googleads.g.doubleclick.net" | "www.googleadservices.com", _) => &["adurl"],
+        ("translate.google.com", "/translate") => &["u"],
         ("youtube.com" | "www.youtube.com" | "m.youtube.com", "/redirect") => &["q"],
         ("l.facebook.com" | "lm.facebook.com" | "www.facebook.com", "/l.php") | ("l.instagram.com", _) => {
             &["u"]
@@ -44,6 +52,30 @@ pub(crate) fn redirect_target(name: &Name, url: &Url) -> Option<String> {
             .find(|(k, v)| k == key && (v.contains('.') || v.contains("//")))
             .map(|(_, v)| v.into_owned())
     })
+}
+
+/// Decodes base64 in its normal or URL form.
+fn base64(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut bits, mut count) = (0u32, 0);
+    for byte in text.trim_end_matches('=').bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count).to_le_bytes()[0]);
+            bits &= (1 << count) - 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// `google.com` and country sites such as `google.de` and `google.co.uk`.
