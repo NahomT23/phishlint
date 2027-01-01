@@ -61,6 +61,8 @@ macro_rules! checks {
 }
 
 checks! {
+    /// The link or its site is on the blocklist given to the [`Analyzer`](crate::Analyzer).
+    Blocked => "blocked",
     /// A brand name appears on a domain the brand does not own.
     BrandMisplaced => "brand_misplaced",
     /// A brand name is on a country ending, such as `paypal.io`. It may be the
@@ -74,6 +76,11 @@ checks! {
     MixedScripts => "mixed_scripts",
     /// Text before an `@` hides the real host.
     UserInfo => "user_info",
+    /// The link is written incorrectly, such as `https//example.com` or an ending
+    /// that does not exist. It may be a typing mistake.
+    Malformed => "malformed",
+    /// The host starts with another website's name, as in `example.com.other.net`.
+    DisguisedHost => "disguised_host",
     /// The host is an IP address rather than a name.
     IpHost => "ip_host",
     /// The host is an IP address written in a disguised form.
@@ -98,6 +105,10 @@ checks! {
     SharedHosting => "shared_hosting",
     /// The link carries another site's address, or is known to redirect there.
     EmbeddedUrl => "embedded_url",
+    /// The text people see shows a different address from the one the link opens.
+    MisleadingText => "misleading_text",
+    /// The link is too long to check in full.
+    LongLink => "long_link",
     /// The link uses an unusual port.
     UnusualPort => "unusual_port",
 }
@@ -120,6 +131,8 @@ pub struct Reason {
     /// Plain-language explanation. The wording may change between versions;
     /// match on [`Reason::check`] instead.
     pub message: String,
+    /// The brand being imitated or mentioned, such as `PayPal`.
+    pub brand: Option<String>,
 }
 
 /// The analysis of one link.
@@ -138,6 +151,12 @@ pub struct Report {
     pub host: Option<String>,
     /// The part of the host somebody registered, such as `secure-login.xyz`.
     pub domain: Option<String>,
+    /// The full address a browser would open, tidied up and with `https://` added
+    /// if it was missing. Empty for links such as `javascript:`, which should not
+    /// be made clickable.
+    pub url: Option<String>,
+    /// Where a known redirect link, such as `google.com/url?q=...`, finally leads.
+    pub destination: Option<String>,
 }
 
 fn score(reasons: &[Reason]) -> u8 {
@@ -152,22 +171,71 @@ pub(crate) fn verdict(reasons: &[Reason]) -> Verdict {
 }
 
 impl Report {
-    pub(crate) fn new(mut reasons: Vec<Reason>, host: Option<String>, domain: Option<String>) -> Self {
+    pub(crate) fn new(mut reasons: Vec<Reason>) -> Self {
         reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
         let score = score(&reasons);
         Self {
             score,
             verdict: Verdict::from_score(score),
             reasons,
-            host,
-            domain,
+            host: None,
+            domain: None,
+            url: None,
+            destination: None,
         }
+    }
+
+    pub(crate) fn add(&mut self, reason: Reason) {
+        self.reasons.push(reason);
+        self.reasons.sort_by_key(|r| std::cmp::Reverse(r.weight));
+        self.score = score(&self.reasons);
+        self.verdict = Verdict::from_score(self.score);
     }
 
     /// Whether a given check found something.
     #[must_use]
     pub fn has(&self, check: Check) -> bool {
         self.reasons.iter().any(|r| r.check == check)
+    }
+}
+
+/// A link found in a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct FoundLink {
+    /// The link as written in the message.
+    pub text: String,
+    /// Where it starts in the message, in bytes.
+    pub start: usize,
+    /// Where it ends in the message, in bytes.
+    pub end: usize,
+    /// The analysis of this link.
+    pub report: Report,
+}
+
+/// The analysis of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct TextReport {
+    /// The score of the riskiest link, or 0 if there are no links. The words
+    /// around the links are not judged.
+    pub score: u8,
+    /// Overall result, derived from the score.
+    pub verdict: Verdict,
+    /// Every link found, in the order of the message.
+    pub links: Vec<FoundLink>,
+}
+
+impl TextReport {
+    pub(crate) fn new(links: Vec<FoundLink>) -> Self {
+        let score = links.iter().map(|l| l.report.score).max().unwrap_or(0);
+        Self {
+            score,
+            verdict: Verdict::from_score(score),
+            links,
+        }
     }
 }
 

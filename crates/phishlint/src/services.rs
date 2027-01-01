@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::{
     lists::STRONG_LURES,
-    matching::{self, Kind},
+    matching::{Brands, Kind},
     parse::Name,
 };
 
@@ -60,12 +60,12 @@ fn is_google_search(name: &Name) -> bool {
 ///
 /// Many honest pages mention a brand, so this needs a misspelled brand, or a
 /// brand next to a word such as "login".
-pub(crate) fn imitated_brand(name: &Name, url: &Url) -> Option<&'static str> {
+pub(crate) fn imitated_brand<'b>(name: &Name, url: &Url, brands: &'b Brands) -> Option<&'b str> {
     if RENTED_SUBDOMAINS.contains(&name.domain()) {
-        return find_imitation(name.subdomain().split('.'), name);
+        return find_imitation(name.subdomain().split('.'), name, brands);
     }
-    publishes_by_path(&name.ascii)
-        .then(|| find_imitation(url.path().split('/').filter(|p| !p.is_empty()), name))
+    (publishes_by_path(&name.ascii) || name.shared_hosting)
+        .then(|| find_imitation(url.path().split('/').filter(|p| !p.is_empty()), name, brands))
         .flatten()
 }
 
@@ -75,18 +75,22 @@ fn publishes_by_path(host: &str) -> bool {
         || (host.starts_with("s3.") || host.starts_with("s3-")) && host.ends_with(".amazonaws.com")
 }
 
-fn find_imitation<'a>(parts: impl Iterator<Item = &'a str>, name: &Name) -> Option<&'static str> {
+fn find_imitation<'a, 'b>(
+    parts: impl Iterator<Item = &'a str>,
+    name: &Name,
+    brands: &'b Brands,
+) -> Option<&'b str> {
     parts.take(MAX_PARTS).find_map(|part| {
         let part = &part[..part.len().min(MAX_PART_LEN)];
         let part = part.to_ascii_lowercase().replace(['_', '.', '+'], "-");
-        let (brand, kind) = matching::find(&part)?;
+        let (brand, kind) = brands.find(&part)?;
         let imitates = match kind {
             Kind::Swapped => true,
             Kind::WithLure => STRONG_LURES.iter().any(|w| part.contains(w)),
             _ => false,
         };
         // A page about Google on Google's own service proves nothing.
-        let own_service = brand.domains.contains(&name.domain());
-        (imitates && !own_service).then_some(brand.name)
+        let own_service = brand.domains.iter().any(|d| d == name.domain());
+        (imitates && !own_service).then_some(&*brand.name)
     })
 }

@@ -4,7 +4,11 @@ use std::{borrow::Cow, net::IpAddr};
 
 use url::{Host, Url};
 
-use crate::AnalyzeError;
+use crate::{
+    AnalyzeError,
+    matching::one_edit_apart,
+    suffix::{self, Kind},
+};
 
 /// Longest accepted input, in bytes.
 pub const MAX_LINK_LEN: usize = 8192;
@@ -24,6 +28,8 @@ pub(crate) struct WebLink {
     /// The host exactly as written, before a browser tidies it.
     pub raw_host: String,
     pub host: HostInfo,
+    /// What is wrong with the way the link is written, in plain language.
+    pub mistake: Option<String>,
 }
 
 pub(crate) enum HostInfo {
@@ -42,34 +48,38 @@ pub(crate) struct Name {
     suffix_start: usize,
     /// The suffix belongs to a company that hosts other people's pages.
     pub shared_hosting: bool,
+    /// The whole name is a public suffix, such as `com` or `github.io`.
+    pub bare_suffix: bool,
+    /// The ending really exists.
+    pub known_suffix: bool,
 }
 
 impl Name {
     fn new(ascii: &str) -> Self {
         let ascii = ascii.trim_end_matches('.').to_owned();
         let (unicode, _) = idna::domain_to_unicode(&ascii);
-        let (domain_len, suffix_len, shared_hosting) = match psl::domain(ascii.as_bytes()) {
-            Some(d) => {
-                let suffix = d.suffix();
-                (
-                    d.as_bytes().len(),
-                    suffix.as_bytes().len(),
-                    suffix.typ() == Some(psl::Type::Private),
-                )
-            }
-            // A bare suffix or a single label, such as `github.io` or `localhost`.
-            None => (
-                ascii.len(),
-                ascii.rfind('.').map_or(0, |i| ascii.len() - i - 1),
-                false,
-            ),
+        let (suffix_len, kind) = suffix::find(&ascii);
+        // A bare suffix or a single label, such as `github.io` or `localhost`, has
+        // nothing in front that somebody registered.
+        // Neither has an empty label, as in `.com`.
+        let bare = ascii[..ascii.len() - suffix_len]
+            .strip_suffix('.')
+            .is_none_or(|name| name.is_empty() || name.ends_with('.'));
+        let (domain_len, suffix_len) = if bare {
+            (ascii.len(), ascii.rfind('.').map_or(0, |i| ascii.len() - i - 1))
+        } else {
+            let name = &ascii[..ascii.len() - suffix_len - 1];
+            let label = name.len() - name.rfind('.').map_or(0, |i| i + 1);
+            (label + 1 + suffix_len, suffix_len)
         };
         Self {
             domain_start: ascii.len() - domain_len,
             suffix_start: ascii.len() - suffix_len,
             ascii,
             unicode,
-            shared_hosting,
+            shared_hosting: !bare && kind == Kind::Hosting,
+            bare_suffix: bare && kind != Kind::Unknown,
+            known_suffix: kind != Kind::Unknown,
         }
     }
 
@@ -107,7 +117,15 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
     if text.contains(['\t', '\n', '\r']) {
         text = Cow::Owned(text.replace(['\t', '\n', '\r'], ""));
     }
-    let text = refang(&text);
+    let refanged = refang(&text);
+    let mut mistake = (refanged != text).then(|| {
+        "Written in a disabled form, such as \"hxxp\" or \"[.]\", so it does not look like a link".to_owned()
+    });
+    let mut text = refanged;
+    if let Some((len, start)) = wrong_start(&text) {
+        mistake = Some(format!("Starts with \"{}\" instead of \"{start}\"", &text[..len]));
+        text = Cow::Owned(format!("{start}{}", &text[len..]));
+    }
 
     let text = match scheme(&text) {
         Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => text,
@@ -134,11 +152,16 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
         }
     };
     let raw_host = raw_host(&text).to_owned();
-    Ok(Link::Web(Box::new(WebLink { url, raw_host, host })))
+    Ok(Link::Web(Box::new(WebLink {
+        url,
+        raw_host,
+        host,
+        mistake,
+    })))
 }
 
 /// Characters that chat apps and documents add around a link without showing them.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     c.is_whitespace()
         || c.is_control()
         || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
@@ -168,6 +191,39 @@ fn refang(text: &str) -> Cow<'_, str> {
         }
     }
     out
+}
+
+/// Recognises a badly written `https://`, such as `htp://` or `https//`. Returns
+/// its length and what it should have been.
+pub(crate) fn wrong_start(text: &str) -> Option<(usize, &'static str)> {
+    let word_len = text.bytes().take(8).take_while(u8::is_ascii_alphabetic).count();
+    let word = text[..word_len].to_ascii_lowercase();
+    let mark = text[word_len..]
+        .bytes()
+        .take_while(|b| b":;/\\".contains(b))
+        .count();
+    let (mark, rest) = text[word_len..].split_at(mark);
+    let correct = word == "http" || word == "https";
+    let slashes = mark.bytes().filter(|b| matches!(b, b'/' | b'\\')).count();
+    if (correct && mark == "://") || !(correct || is_almost_http(&word)) {
+        return None;
+    }
+    // `https:example.com` is clear. Without a colon this could be a path, such as
+    // `http/2`, so what follows must look like a website name.
+    let clear = correct && mark.starts_with(':');
+    let host = rest.split(['/', '\\', '?', '#', ':']).next().unwrap_or_default();
+    let named = host
+        .rsplit_once('.')
+        .is_some_and(|(name, end)| !name.is_empty() && end.contains(char::is_alphabetic));
+    if rest.is_empty() || !(clear || (named && (correct || slashes >= 2) && slashes > 0)) {
+        return None;
+    }
+    let start = if word.contains('s') { "https://" } else { "http://" };
+    Some((word_len + mark.len(), start))
+}
+
+fn is_almost_http(word: &str) -> bool {
+    one_edit_apart(word, "http") || one_edit_apart(word, "https")
 }
 
 /// The scheme, unless the "scheme" is really a host, as in `example.com:8080`.

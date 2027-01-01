@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 phishlint = { path = "../phishlint", features = ["serde"] }
 
+serde = { version = "1.0.230", features = ["derive"] }
 serde-wasm-bindgen = "0.6.5"
 wasm-bindgen = "0.2"
 

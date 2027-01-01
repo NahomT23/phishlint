@@ -133,6 +133,28 @@ fn flags_phishing_links_for_the_right_reason() {
             BrandMisplaced,
             Verdict::Suspicious,
         ),
+        (
+            "https://roblox.com.gr/users/1/profile",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        ("https://support-appleld.info", BrandLookalike, Verdict::HighRisk),
+        (
+            "https://outlook.webaccess-alert.com",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://something.workers.dev/facebook.com-10245.html",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://someone.github.io/paypal-login/",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        ("https://1z42z41aa.pages.dev", RandomName, Verdict::Suspicious),
         ("https://something.pages.dev", SharedHosting, Verdict::NoSignals),
         (
             "https://example.com/go?u=https%3A%2F%2Fother.test%2F",
@@ -182,6 +204,10 @@ fn leaves_ordinary_links_alone() {
         "https://qq\u{97f3}\u{4e50}.com",
         "https://kbs\u{bc29}\u{c1a1}.kr",
         "https://trust.com",
+        "https://outlook.example.com",
+        "https://someone.github.io/netflix-clone/",
+        "https://wojciech-szczepanski.github.io",
+        "https://ivanticloud.com",
         "https://www.revolution.com",
         "https://helpwise.io",
         "https://zoominfo.com",
@@ -309,6 +335,99 @@ fn reports_are_consistent() {
     assert!(r.reasons.is_sorted_by_key(|r| std::cmp::Reverse(r.weight)));
     assert_eq!(r.host.as_deref(), Some("paypal.com.a.b.c.paypa1-login.xyz"));
     assert_eq!(r.domain.as_deref(), Some("paypa1-login.xyz"));
+}
+
+#[test]
+fn gives_what_a_link_card_needs() {
+    let url = |link: &str| report(link).url;
+    assert_eq!(
+        url("example.com/a b").as_deref(),
+        Some("https://example.com/a%20b")
+    );
+    assert_eq!(
+        url("hxxp://example[.]com").as_deref(),
+        Some("http://example.com/")
+    );
+    // Never offered as something to click.
+    assert_eq!(url("javascript:alert(1)"), None);
+
+    let r = report(
+        "https://www.google.com/url?q=https%3A%2F%2Fl.facebook.com%2Fl.php%3Fu%3Dhttps%253A%252F%252Fpaypa1.com%252Fx",
+    );
+    assert_eq!(r.destination.as_deref(), Some("https://paypa1.com/x"));
+    assert_eq!(r.host.as_deref(), Some("www.google.com"));
+    assert_eq!(report("https://example.com/?u=https://a.com").destination, None);
+
+    for link in [
+        "https://paypa1.com",
+        "https://paypal.io",
+        "https://paypal-login.com",
+        "https://paypal.com.evil.net",
+        "https://paypal.evil.net",
+        "https://p\u{430}ypal.com",
+        "https://evil.net/paypal.com",
+        "https://telegra.ph/PayPal-login-12-01",
+    ] {
+        assert_eq!(report(link).reasons[0].brand.as_deref(), Some("PayPal"), "{link}");
+    }
+    assert_eq!(report("https://bit.ly/a").reasons[0].brand, None);
+}
+
+#[test]
+fn flags_badly_written_links_whatever_the_name() {
+    for (link, host) in [
+        ("htp://smallshop.com", "smallshop.com"),
+        ("ttps://smallshop.com/a", "smallshop.com"),
+        ("htttps://smallshop.com", "smallshop.com"),
+        ("https//smallshop.com", "smallshop.com"),
+        ("https/smallshop.com", "smallshop.com"),
+        ("https:/smallshop.com", "smallshop.com"),
+        ("https:smallshop.com", "smallshop.com"),
+        ("https:///smallshop.com", "smallshop.com"),
+        ("https::/smallshop.com", "smallshop.com"),
+        ("https;//smallshop.com", "smallshop.com"),
+        ("https:\\\\smallshop.com", "smallshop.com"),
+        ("hxxps://smallshop[.]com", "smallshop.com"),
+        ("https://smallshop..com", "smallshop..com"),
+        ("https://smallshop,com", "smallshop,com"),
+        ("https://smallshop.c0m", "smallshop.c0m"),
+        ("smallshop.con", "smallshop.con"),
+        ("https://-smallshop.com", "-smallshop.com"),
+    ] {
+        let r = report(link);
+        assert!(r.has(Check::Malformed), "{link}: {r:?}");
+        assert_eq!(r.verdict, Verdict::Suspicious, "{link}: {r:?}");
+        assert_eq!(r.host.as_deref(), Some(host), "{link}");
+    }
+    let r = report("https://www.smallshop.com.other.net");
+    assert!(
+        r.has(Check::DisguisedHost) && r.verdict == Verdict::Suspicious,
+        "{r:?}"
+    );
+    // Other warning signs still count.
+    assert_eq!(report("https//paypa1.com").verdict, Verdict::HighRisk);
+
+    for link in [
+        "smallshop.com",
+        "//smallshop.com",
+        "HTTPS://smallshop.com",
+        "http://smallshop.com:8080/a//b",
+        "https://httpbin.org",
+        "http.cat/404",
+        "https://www.google.com.hk",
+        "https://shop.example.com.et",
+        "https://com.example.org",
+        "http://printer.local",
+        "http://intranet/",
+        "https://my_page.example.com",
+        "https://xn--e1afmkfd.xn--p1ai",
+    ] {
+        let r = report(link);
+        assert!(
+            !r.has(Check::Malformed) && !r.has(Check::DisguisedHost),
+            "{link}: {r:?}"
+        );
+    }
 }
 
 #[test]

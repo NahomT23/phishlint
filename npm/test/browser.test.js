@@ -24,9 +24,9 @@ const browsers = process.env.BROWSERS
 const page = `<!doctype html><script type="module">
   const send = (body) => fetch("/result", { method: "POST", body: JSON.stringify(body) });
   try {
-    const { analyze } = await import("/browser.js");
+    const phishlint = await import("/browser.js");
     const { check } = await import("/test/cases.js");
-    await send(await check(analyze));
+    await send(await check(phishlint));
   } catch (error) {
     await send([String(error?.stack ?? error)]);
   }
