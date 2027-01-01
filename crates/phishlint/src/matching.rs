@@ -4,7 +4,7 @@ use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use crate::{
     brands::{BRANDS, Brand},
-    lists::{self, LURE_WORDS, ORDINARY, WORDS_WITH_BRANDS},
+    lists::{self, LURE_WORDS, NEAR_EVERYDAY, ORDINARY, STRONG_LURES, WORDS_WITH_BRANDS},
 };
 
 /// Shorter names are one typo away from too many ordinary words.
@@ -96,9 +96,9 @@ impl Brands {
         let same = |a: u8, b: u8| a == b || matches!((a, b), (b'l', b'i') | (b'i', b'l'));
         let brand = label.split('-').find_map(|word| {
             self.all().find(|b| {
-                !b.everyday
-                    && b.keyword.len() >= MIN_TYPO_LEN
+                b.keyword.len() >= MIN_TYPO_LEN
                     && b.keyword.len() == word.len()
+                    && b.keyword != word
                     && word.bytes().zip(b.keyword.bytes()).all(|(a, b)| same(a, b))
             })
         })?;
@@ -147,11 +147,23 @@ impl Brands {
         if !label.contains('-') {
             return None;
         }
-        let brand = label
-            .split('-')
-            .find_map(|word| self.keyword(word).filter(|b| !b.everyday))?;
-        let lure = label.split('-').any(|word| lists::contains(LURE_WORDS, word));
-        Some((brand, if lure { Kind::WithLure } else { Kind::Word }))
+        let has = |list| label.split('-').any(|word| lists::contains(list, word));
+        let word = |everyday| {
+            label
+                .split('-')
+                .find_map(|word| self.keyword(word).filter(|b| b.everyday == everyday))
+        };
+        if let Some(brand) = word(false) {
+            let kind = if has(LURE_WORDS) {
+                Kind::WithLure
+            } else {
+                Kind::Word
+            };
+            return Some((brand, kind));
+        }
+        // `apple-pie-shop` is normal; `apple-account-check` is not.
+        let brand = word(true).filter(|_| has(STRONG_LURES))?;
+        Some((brand, Kind::Word))
     }
 
     fn find_typo(&self, label: &str) -> Option<(&Brand, Kind)> {
@@ -160,10 +172,30 @@ impl Brands {
             .filter(|w| is_typo_candidate(w))
             .find_map(|word| {
                 self.all().find(|b| {
-                    !b.everyday && b.keyword.len() >= MIN_TYPO_LEN && one_edit_apart(word, &b.keyword)
+                    b.distinctive
+                        && b.keyword.len() >= MIN_TYPO_LEN
+                        && (one_edit_apart(word, &b.keyword) || repeats_letters(word, &b.keyword))
                 })
             })
             .map(|brand| (brand, Kind::Typo))
+    }
+
+    /// A misspelled everyday brand next to a lure word, as in `ledzer-live`.
+    ///
+    /// Too weak for a registered name, but worth a warning on hosting where
+    /// anyone can take a name for free.
+    pub fn find_hosted_typo(&self, label: &str) -> Option<&Brand> {
+        if !label.split('-').any(|w| lists::contains(LURE_WORDS, w)) {
+            return None;
+        }
+        label
+            .split('-')
+            .filter(|w| is_typo_candidate(w) && !lists::contains(NEAR_EVERYDAY, w))
+            .find_map(|word| {
+                self.all().find(|b| {
+                    b.everyday && b.keyword.len() >= MIN_TYPO_LEN && one_edit_apart(word, &b.keyword)
+                })
+            })
     }
 }
 
@@ -227,6 +259,21 @@ fn is_typo_candidate(word: &str) -> bool {
         && !lists::contains(ORDINARY, word)
         // Many hosting companies are called something-cloud.
         && !word.ends_with("cloud")
+}
+
+/// Whether `word` is the keyword with some letters repeated, as in `trezoorr`.
+fn repeats_letters(word: &str, keyword: &str) -> bool {
+    let (mut rest, mut last) = (keyword.bytes().peekable(), None);
+    word.len() > keyword.len()
+        && word.bytes().all(|b| {
+            if rest.next_if_eq(&b).is_some() {
+                last = Some(b);
+                true
+            } else {
+                last == Some(b)
+            }
+        })
+        && rest.peek().is_none()
 }
 
 /// Whether one insertion, deletion, substitution or swap of neighbours turns
@@ -294,6 +341,11 @@ mod tests {
             ("ld-icloud", "iCloud", Kind::Word),
             ("paypall", "PayPal", Kind::Typo),
             ("gogole", "Google", Kind::Typo),
+            ("trezoorr--thego", "Trezor", Kind::Typo),
+            ("teiegram", "Telegram", Kind::Swapped),
+            ("telegrem", "Telegram", Kind::Typo),
+            ("outiook", "Outlook", Kind::Swapped),
+            ("apple-account-check", "Apple", Kind::Word),
             ("wise-login", "Wise", Kind::WithLure),
             ("login-wise", "Wise", Kind::WithLure),
             ("revolut-revolution", "Revolut", Kind::Word),
@@ -313,6 +365,10 @@ mod tests {
             "steamship",
             "likewise",
             "apple-pie",
+            "telegrams",
+            "cooking",
+            "ledgers",
+            "strike-app",
             "my-bank",
             "goose",
             "qcloud",
@@ -334,6 +390,28 @@ mod tests {
             "",
         ] {
             assert!(Brands::default().find(label).is_none(), "{label}");
+        }
+    }
+
+    #[test]
+    fn hosted_typos_need_a_lure_and_no_real_word() {
+        let find = |label| {
+            Brands::default()
+                .find_hosted_typo(label)
+                .map(|b| b.name.to_string())
+        };
+        assert_eq!(find("ledzer-live").as_deref(), Some("Ledger"));
+        for label in ["ledzer", "ledzer-garden", "cooking-app", "stripes-web", "my-app"] {
+            assert_eq!(find(label), None, "{label}");
+        }
+    }
+
+    #[test]
+    fn repeated_letters() {
+        assert!(repeats_letters("trezoorr", "trezor"));
+        assert!(repeats_letters("gooogle", "google"));
+        for word in ["trezor", "trezorx", "ttrezo", "trreezo", "xtrezorr"] {
+            assert!(!repeats_letters(word, "trezor"), "{word}");
         }
     }
 

@@ -21,7 +21,7 @@ for (const reason of report.reasons) console.log(reason.message);
 ```
 
 It never opens the link or contacts the site. In a browser the only download is
-its own WebAssembly file, about 332 KB with gzip, on the first call.
+its own WebAssembly file, about 337 KB with gzip, on the first call.
 
 ## Messages
 
@@ -66,9 +66,10 @@ List every domain a brand uses. If its name is also an everyday word, such as
 A report also has what you need to show a link safely:
 
 - `url`: the full address a browser would open. It is missing for links such as
-  `javascript:`, which you should not make clickable.
+  `javascript:` and `ms-word:`, which you should not make clickable.
 - `domain`: the part of the address to show in bold.
-- `destination`: where a known redirect link, such as `google.com/url?q=...`, leads.
+- `destination`: where a known redirect link, such as `google.com/url?q=...`, leads, or
+  the address that a link such as `ms-word:` gives to an app.
 - `reasons[0].brand`: the brand being imitated.
 
 If people see other text than the link, as with HTML links and Telegram text links,

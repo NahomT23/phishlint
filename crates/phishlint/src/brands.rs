@@ -15,6 +15,9 @@ pub(crate) struct Brand {
     /// The keyword is also an everyday word, or unrelated sites often use it, so
     /// it needs stronger evidence.
     pub everyday: bool,
+    /// Not a real word, so a misspelling still points to the brand, even if many
+    /// unrelated sites use the name.
+    pub distinctive: bool,
     /// All its domains are listed, so the name on any other ending is a warning
     /// sign. Most brands have more country sites than can be listed.
     pub one_site: bool,
@@ -26,11 +29,15 @@ macro_rules! brands {
             keyword: Cow::Borrowed($keyword),
             name: Cow::Borrowed($name),
             domains: Cow::Borrowed(&[$(Cow::Borrowed($domain)),*]),
-            everyday: brands!(@everyday $kind), one_site: brands!(@one_site $kind),
+            everyday: brands!(@everyday $kind), distinctive: brands!(@distinctive $kind),
+            one_site: brands!(@one_site $kind),
         }),*];
     };
     (@everyday everyday) => { true };
+    (@everyday widely_used) => { true };
     (@everyday $other:ident) => { false };
+    (@distinctive everyday) => { false };
+    (@distinctive $other:ident) => { true };
     (@one_site one_site) => { true };
     (@one_site $other:ident) => { false };
 }
@@ -43,7 +50,7 @@ brands! {
     unique "hotmail" "Hotmail" ["hotmail.com"]
     unique "onedrive" "OneDrive" ["onedrive.com" "live.com"]
     unique "sharepoint" "SharePoint" ["sharepoint.com" "sharepointonline.com"]
-    unique "google" "Google" ["google.com" "googleapis.com" "googleusercontent.com" "google-analytics.com" "googletagmanager.com" "googlesyndication.com" "googleadservices.com" "googleblog.com" "googlevideo.com" "googlesource.com" "withgoogle.com" "gstatic.com" "goo.gl" "google.dev" "googletagservices.com" "thinkwithgoogle.com" "googleapis.cn"]
+    unique "google" "Google" ["google.com" "googleapis.com" "googleusercontent.com" "google-analytics.com" "googletagmanager.com" "googlesyndication.com" "googleadservices.com" "doubleclick.net" "googleblog.com" "googlevideo.com" "googlesource.com" "withgoogle.com" "gstatic.com" "goo.gl" "google.dev" "googletagservices.com" "thinkwithgoogle.com" "googleapis.cn"]
     unique "gmail" "Gmail" ["gmail.com" "googlemail.com"]
     unique "youtube" "YouTube" ["youtube.com" "youtu.be" "youtube-nocookie.com" "ytimg.com"]
     everyday "apple" "Apple" ["apple.com" "apple-cloudkit.com" "apple-dns.net" "cdn-apple.com" "mzstatic.com"]
@@ -64,7 +71,7 @@ brands! {
     unique "cloudflare" "Cloudflare" ["cloudflare.com" "cloudflare.net" "cloudflareinsights.com" "cloudflarestream.com" "cloudflare-dns.com" "cloudflarestatus.com" "cloudflareclient.com" "cloudflare-gateway.com" "cloudflarestorage.com"]
     unique "godaddy" "GoDaddy" ["godaddy.com"]
     unique "namecheap" "Namecheap" ["namecheap.com"]
-    everyday "wordpress" "WordPress" ["wordpress.com" "wordpress.org"]
+    widely_used "wordpress" "WordPress" ["wordpress.com" "wordpress.org"]
     unique "salesforce" "Salesforce" ["salesforce.com" "salesforce.org" "salesforceliveagent.com" "force.com" "my-salesforce-community-builder.com" "my-salesforce-community-preview.com" "my-salesforce-sites.com" "my-salesforce-communities.com" "my-salesforce-scrt.com"]
     unique "okta" "Okta" ["okta.com" "oktacdn.com" "oktapreview.com" "okta-emea.com"]
     unique "lastpass" "LastPass" ["lastpass.com"]
@@ -88,7 +95,7 @@ brands! {
     unique "snapchat" "Snapchat" ["snapchat.com"]
     unique "pinterest" "Pinterest" ["pinterest.com"]
     unique "reddit" "Reddit" ["reddit.com" "redd.it" "redditstatic.com" "redditmedia.com"]
-    everyday "telegram" "Telegram" ["telegram.org" "telegram.me" "t.me"]
+    widely_used "telegram" "Telegram" ["telegram.org" "telegram.me" "t.me" "telegra.ph"]
     unique "discord" "Discord" ["discord.com" "discord.gg" "discordapp.com" "discordapp.net" "discord.media"]
     unique "wechat" "WeChat" ["wechat.com" "wechatpay.cn"]
     unique "viber" "Viber" ["viber.com"]
@@ -153,13 +160,13 @@ brands! {
     unique "banquepostale" "La Banque Postale" ["labanquepostale.fr" "labanquepostale.com"]
     unique "deutschebank" "Deutsche Bank" ["db.com" "deutsche-bank.de"]
     unique "commerzbank" "Commerzbank" ["commerzbank.com"]
-    everyday "sparkasse" "Sparkasse" ["sparkasse.de"]
+    widely_used "sparkasse" "Sparkasse" ["sparkasse.de"]
     unique "postbank" "Postbank" ["postbank.de"]
     unique "unicredit" "UniCredit" ["unicreditgroup.eu" "unicredit.eu"]
     unique "intesasanpaolo" "Intesa Sanpaolo" ["intesasanpaolo.com"]
     unique "rabobank" "Rabobank" ["rabobank.com"]
     unique "abnamro" "ABN AMRO" ["abnamro.com"]
-    everyday "raiffeisen" "Raiffeisen" ["raiffeisen.com"]
+    widely_used "raiffeisen" "Raiffeisen" ["raiffeisen.com"]
     unique "postfinance" "PostFinance" ["postfinance.ch"]
     unique "swedbank" "Swedbank" ["swedbank.com"]
     unique "nordea" "Nordea" ["nordea.com"]

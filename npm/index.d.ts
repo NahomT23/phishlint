@@ -23,10 +23,13 @@ export interface Report {
   domain?: string;
   /**
    * The full address a browser would open. Missing for links such as
-   * `javascript:`, which should not be made clickable.
+   * `javascript:` and `ms-word:`, which should not be made clickable.
    */
   url?: string;
-  /** Where a known redirect link, such as `google.com/url?q=...`, finally leads. */
+  /**
+   * Where a known redirect link, such as `google.com/url?q=...`, finally leads, or
+   * the address that a link such as `ms-word:` gives to an app.
+   */
   destination?: string;
 }
 

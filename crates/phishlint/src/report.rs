@@ -89,6 +89,10 @@ checks! {
     Encoding => "encoding",
     /// The link runs code or carries its own content, such as `javascript:`.
     DangerousScheme => "dangerous_scheme",
+    /// Opens an app instead of a browser, such as `ms-word:`.
+    AppLink => "app_link",
+    /// Downloads a program, or a program named to look like a document.
+    RiskyDownload => "risky_download",
     /// The domain ending is often abused.
     RiskyTld => "risky_tld",
     /// A shortener hides the destination.
@@ -152,10 +156,11 @@ pub struct Report {
     /// The part of the host somebody registered, such as `secure-login.xyz`.
     pub domain: Option<String>,
     /// The full address a browser would open, tidied up and with `https://` added
-    /// if it was missing. Empty for links such as `javascript:`, which should not
-    /// be made clickable.
+    /// if it was missing. Empty for links such as `javascript:` and `ms-word:`,
+    /// which should not be made clickable.
     pub url: Option<String>,
-    /// Where a known redirect link, such as `google.com/url?q=...`, finally leads.
+    /// Where a known redirect link, such as `google.com/url?q=...`, finally leads, or the
+    /// address that a link such as `ms-word:` gives to an app.
     pub destination: Option<String>,
 }
 

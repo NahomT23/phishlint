@@ -107,6 +107,7 @@ impl Analyzer {
             name: name.trim().to_owned().into(),
             domains: own.into(),
             everyday,
+            distinctive: !everyday,
             // The caller lists every domain it owns.
             one_site: !everyday,
         });
@@ -243,6 +244,11 @@ impl Analyzer {
         let link = match parse::parse(link)? {
             Link::Dangerous(scheme) => {
                 return Ok(Report::new(checks::dangerous_scheme(scheme).0));
+            }
+            Link::App(app) => {
+                let mut report = Report::new(checks::app_link(&app, &self.rules).0);
+                report.destination = app.target.map(|t| t.url.into());
+                return Ok(report);
             }
             Link::Web(link) => link,
         };

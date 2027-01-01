@@ -14,13 +14,34 @@ use crate::{
 pub const MAX_LINK_LEN: usize = 8192;
 /// Schemes that browsers open or run even when only digits follow the colon.
 const DANGEROUS_SCHEMES: [&str; 3] = ["javascript", "data", "vbscript"];
+/// Schemes that open an app, which can then load a file from the link, with what
+/// they open and whether attackers are their main users.
+const APP_SCHEMES: [(&str, &str, bool); 7] = [
+    ("ms-word", "Word", false),
+    ("ms-excel", "Excel", false),
+    ("ms-powerpoint", "PowerPoint", false),
+    ("intent", "an Android app", false),
+    ("ms-appinstaller", "the Windows app installer", true),
+    ("ms-msdt", "a Windows repair tool", true),
+    ("search-ms", "Windows file search", true),
+];
 /// DNS cannot resolve longer names, so no real page has one.
 const MAX_HOST_LEN: usize = 253;
 
 pub(crate) enum Link {
     /// `javascript:` and similar, with the scheme name.
     Dangerous(&'static str),
+    App(AppLink),
     Web(Box<WebLink>),
+}
+
+/// A link that opens an app instead of a browser.
+pub(crate) struct AppLink {
+    /// What it opens, in plain language.
+    pub app: &'static str,
+    pub often_abused: bool,
+    /// The address it gives to the app.
+    pub target: Option<Box<WebLink>>,
 }
 
 pub(crate) struct WebLink {
@@ -126,10 +147,23 @@ pub(crate) fn parse(input: &str) -> Result<Link, AnalyzeError> {
         mistake = Some(format!("Starts with \"{}\" instead of \"{start}\"", &text[..len]));
         text = Cow::Owned(format!("{start}{}", &text[len..]));
     }
+    while let Some(once) = without_repeated_start(&text) {
+        mistake = Some("Has \"https://\" in front twice".to_owned());
+        text = Cow::Owned(once);
+    }
+    let end = authority(&text).end;
+    if mistake.is_none() && text[end..].starts_with('\\') && text.len() > end + 1 {
+        mistake = Some(
+            "Has a backslash after the website name, so apps can disagree about where it goes".to_owned(),
+        );
+    }
 
     let text = match scheme(&text) {
         Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => text,
         Some(s) => {
+            if let Some(app) = app_link(s, &text[s.len() + 1..]) {
+                return Ok(Link::App(app));
+            }
             return DANGEROUS_SCHEMES
                 .into_iter()
                 .find(|d| s.eq_ignore_ascii_case(d))
@@ -222,6 +256,47 @@ pub(crate) fn wrong_start(text: &str) -> Option<(usize, &'static str)> {
     Some((word_len + mark.len(), start))
 }
 
+/// The link without its first `https://`, if another one follows, as in
+/// `https://https://example.com` or `https://https//example.com`.
+fn without_repeated_start(text: &str) -> Option<String> {
+    let after = |text: &str, start: &str| {
+        let has = text.get(..start.len())?.eq_ignore_ascii_case(start);
+        has.then_some(start.len())
+    };
+    let correct = |text: &str| after(text, "https://").or_else(|| after(text, "http://"));
+    let rest = &text[correct(text)?..];
+    if correct(rest).is_some() {
+        return Some(rest.to_owned());
+    }
+    let (len, start) = wrong_start(rest)?;
+    // `https://http:8080` is a device called "http".
+    rest[..len]
+        .ends_with(['/', '\\'])
+        .then(|| format!("{start}{}", &rest[len..]))
+}
+
+fn app_link(scheme: &str, rest: &str) -> Option<AppLink> {
+    let (name, app, often_abused) = APP_SCHEMES
+        .into_iter()
+        .find(|(name, ..)| scheme.eq_ignore_ascii_case(name))?;
+    let target = if name == "intent" {
+        rest.split('#').next()
+    } else {
+        // As in `ms-word:ofe|u|https://example.com/a.docx`.
+        let at = rest.to_ascii_lowercase().find("http");
+        at.and_then(|at| rest[at..].split('|').next())
+    };
+    let target = target.and_then(|t| match parse(t) {
+        Ok(Link::Web(link)) => Some(link),
+        _ => None,
+    });
+    Some(AppLink {
+        app,
+        often_abused,
+        target,
+    })
+}
+
 fn is_almost_http(word: &str) -> bool {
     one_edit_apart(word, "http") || one_edit_apart(word, "https")
 }
@@ -275,6 +350,7 @@ mod tests {
                 HostInfo::Ip(ip) => panic!("{input}: ip {ip}"),
             },
             Ok(Link::Dangerous(s)) => panic!("{input}: {s}"),
+            Ok(Link::App(a)) => panic!("{input}: {}", a.app),
             Err(e) => panic!("{input}: {e}"),
         }
     }
@@ -317,10 +393,16 @@ mod tests {
             "ht\ntps://example.com",
             "https://example.com.",
             "https://ex%61mple.com",
+            "https://https://example.com",
+            "HTTP://https//example.com",
+            "https://https://https://example.com/a",
+            "https://example.com\\@evil.net",
         ] {
             assert_eq!(name(link).ascii, "example.com", "{link}");
         }
         assert_eq!(name("https://a.com/x[.]y").ascii, "a.com");
+        assert_eq!(name("https://http:8080/").ascii, "http");
+        assert_eq!(name("https://https.example.com").ascii, "https.example.com");
     }
 
     #[test]

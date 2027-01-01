@@ -51,6 +51,23 @@ fn flags_phishing_links_for_the_right_reason() {
         ("https://arnazon.com", BrandLookalike, Verdict::HighRisk),
         ("https://faceboook.com", BrandLookalike, Verdict::Suspicious),
         ("https://pay-pal.com", BrandLookalike, Verdict::Suspicious),
+        ("https://teiegram.com", BrandLookalike, Verdict::HighRisk),
+        ("https://telegrem.com", BrandLookalike, Verdict::Suspicious),
+        (
+            "https://apple-account-check.com",
+            BrandMisplaced,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://ledzer-live.square.site",
+            BrandLookalike,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://trezoorr--thego.gitbook.io",
+            BrandLookalike,
+            Verdict::Suspicious,
+        ),
         ("https://p\u{430}ypal.com", Homoglyph, Verdict::HighRisk),
         ("https://xn--80ak6aa92e.com", Homoglyph, Verdict::HighRisk), // Cyrillic "apple"
         ("https://kl\u{430}rna.com", Homoglyph, Verdict::HighRisk),
@@ -125,6 +142,8 @@ fn flags_phishing_links_for_the_right_reason() {
         ("https://secure-login.xyz", RiskyTld, Verdict::Suspicious),
         ("https://secure-login.xyz", LureWords, Verdict::Suspicious),
         ("https://bit.ly/3abc", Shortener, Verdict::Suspicious),
+        ("https://t.co/3abc", Shortener, Verdict::Suspicious),
+        ("https://lnkd.in/3abc", Shortener, Verdict::Suspicious),
         ("https://a.b.c.d.example.com", ManySubdomains, Verdict::NoSignals),
         ("https://my-new-cheap-shoes.com", ManyHyphens, Verdict::NoSignals),
         ("https://4wpv-l5h-93tr.pages.dev", RandomName, Verdict::Suspicious),
@@ -189,6 +208,10 @@ fn leaves_ordinary_links_alone() {
         "https://\u{4f8b}\u{3048}.jp",
         "https://medium.com/@someone/post",
         "https://pineapple.com",
+        "https://telegrams.com",
+        "https://telegraf.rs",
+        "https://cooking-app.vercel.app",
+        "https://apple-pie-recipes.com",
         "https://cloud.gov",
         "https://www.switch.ch",
         "https://my-app-v2.vercel.app",
@@ -222,6 +245,79 @@ fn leaves_ordinary_links_alone() {
 }
 
 #[test]
+fn flags_programs_and_app_links() {
+    for (link, check, verdict) in [
+        (
+            "https://smallshop.com/invoice.pdf.exe",
+            Check::RiskyDownload,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://smallshop.com/a.pdf%20%20%20.SCR?x=1",
+            Check::RiskyDownload,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://something.pages.dev/update.apk",
+            Check::RiskyDownload,
+            Verdict::Suspicious,
+        ),
+        (
+            "https://smallshop.com/setup.exe",
+            Check::RiskyDownload,
+            Verdict::NoSignals,
+        ),
+        (
+            "ms-word:ofe|u|https://evil.net/x.docm",
+            Check::AppLink,
+            Verdict::Suspicious,
+        ),
+        (
+            "MS-Excel:ofv|u|https://paypa1.com/x",
+            Check::BrandLookalike,
+            Verdict::HighRisk,
+        ),
+        (
+            "search-ms:query=x&crumb=location:\\\\evil.net",
+            Check::AppLink,
+            Verdict::HighRisk,
+        ),
+        (
+            "ms-appinstaller:?source=https://evil.net/a.appx",
+            Check::AppLink,
+            Verdict::HighRisk,
+        ),
+        (
+            "intent://evil.net/a#Intent;scheme=https;end",
+            Check::AppLink,
+            Verdict::Suspicious,
+        ),
+        (
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
+            Check::AppLink,
+            Verdict::NoSignals,
+        ),
+    ] {
+        let r = report(link);
+        assert!(r.has(check), "{link}: {r:?}");
+        assert_eq!(r.verdict, verdict, "{link}: {r:?}");
+    }
+    let r = report("ms-word:ofe|u|https://evil.net/x.docm");
+    assert_eq!(
+        (r.url, r.destination.as_deref()),
+        (None, Some("https://evil.net/x.docm"))
+    );
+    for link in [
+        "https://smallshop.com/invoice.pdf",
+        "https://smallshop.com/.exe",
+        "https://github.com/a/b/releases/download/v1/setup.exe",
+        "https://smallshop.com/exe",
+    ] {
+        assert!(!report(link).has(Check::RiskyDownload), "{link}");
+    }
+}
+
+#[test]
 fn shared_hosting_is_never_treated_as_the_brand() {
     assert_eq!(
         report("https://paypal-login.github.io").verdict,
@@ -244,6 +340,9 @@ fn looks_inside_known_redirects() {
         "https://www.youtube.com/redirect?q=https%3A%2F%2Fpaypa1.com",
         "https://l.facebook.com/l.php?u=https%3A%2F%2Fpaypa1.com",
         "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fpaypa1.com",
+        "https://www.bing.com/ck/a?!&&p=1&u=a1aHR0cHM6Ly9wYXlwYTEuY29t&ntb=1",
+        "https://www.googleadservices.com/pagead/aclk?sa=L&adurl=https://paypa1.com",
+        "https://translate.google.com/translate?sl=auto&u=https://paypa1.com",
         &nested("https://google.com/url?q=https://paypa1.com"),
     ] {
         let r = report(link);
@@ -257,6 +356,9 @@ fn looks_inside_known_redirects() {
         "https://www.google.com/search?q=paypa1.com",
         "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.paypal.com%2Fsignin",
         "https://www.google.com/url?q=",
+        "https://www.bing.com/ck/a?u=a1L2ltYWdlcw",
+        "https://www.bing.com/ck/a?u=a1!!",
+        "https://googleads.g.doubleclick.net/pcs/click?adurl=https://www.nytimes.com",
         "https://www.google.com/url?q=not+a+link.",
     ] {
         let r = report(link);
@@ -392,6 +494,10 @@ fn flags_badly_written_links_whatever_the_name() {
         ("https://smallshop,com", "smallshop,com"),
         ("https://smallshop.c0m", "smallshop.c0m"),
         ("smallshop.con", "smallshop.con"),
+        ("https://https://smallshop.com", "smallshop.com"),
+        ("https://http//smallshop.com", "smallshop.com"),
+        ("https://smallshop.com\\@evil.net", "smallshop.com"),
+        ("smallshop.com\\a", "smallshop.com"),
         ("https://-smallshop.com", "-smallshop.com"),
     ] {
         let r = report(link);
@@ -414,6 +520,8 @@ fn flags_badly_written_links_whatever_the_name() {
         "http://smallshop.com:8080/a//b",
         "https://httpbin.org",
         "http.cat/404",
+        "http://http:8080/",
+        "https://web.archive.org/web/2024/https://smallshop.com",
         "https://www.google.com.hk",
         "https://shop.example.com.et",
         "https://com.example.org",

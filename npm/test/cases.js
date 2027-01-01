@@ -8,6 +8,9 @@ export const cases = [
   ["https://www.paypal.com/signin", "no_signals", undefined, "paypal.com"],
   ["https://\u4f8b\u3048.jp", "no_signals", undefined, "xn--r8jz45g.jp"],
   ["https//example.com", "suspicious", "malformed", "example.com"],
+  ["https://example.com\\@other.net", "suspicious", "malformed", "example.com"],
+  ["https://smallshop.com/invoice.pdf.exe", "suspicious", "risky_download", "smallshop.com"],
+  ["ms-word:ofe|u|https://other.net/a.docm", "suspicious", "app_link", undefined],
   ["http://192.168.1.1", "no_signals", "ip_host", undefined],
 ];
 
